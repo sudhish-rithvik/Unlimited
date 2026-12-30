@@ -1,0 +1,7 @@
+{
+  "a9": {
+    "name": "München – Nürnberg", "ref": "A 9", "from": "München", "to": "Nürnberg",
+    "relation": 390375, "scale": 0.2288, "vertical": 0.4, "lat_ts": 48.8,
+    "margin": 5000, "height_cell": 16, "cover_cell": 8, "min_radius": 620, "max_grade": 0.055
+  }
+}

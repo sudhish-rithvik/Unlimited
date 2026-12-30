@@ -20,8 +20,8 @@ import { TransformNode } from '@babylonjs/core/Meshes/transformNode'
 import { VertexData } from '@babylonjs/core/Meshes/mesh.vertexData'
 import '@babylonjs/core/Meshes/thinInstanceMesh'
 import { Scene } from '@babylonjs/core/scene'
-import coordinates from './a9.json'
-import { cars, CHUNK, clamp, DISTANCE, medianOpening, noise, trafficNear, type Driver, type Race } from './race'
+import coordinates from '../a9.json'
+import { cars, CHUNK, clamp, DISTANCE, medianOpening, noise, trafficNear, type Driver, type Race } from '../race'
 
 const palette = ['#56704b', '#394d3a', '#435a41']
 function terrain(s: number) {

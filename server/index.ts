@@ -77,8 +77,11 @@ const game = new Server({
   greet: false,
   express: (app: ReturnType<WebSocketTransport["getExpressApp"]>) => {
     app.get('/', (_req, res) => res.sendFile(resolve(dist, 'index.html')))
-    app.get('/assets/:file', (req, res) => {
-      res.sendFile(req.params.file, { root: resolve(dist, 'assets'), dotfiles: 'deny', maxAge: '1y', immutable: true })
+    app.get('/prototype.html', (_req, res) => res.sendFile(resolve(dist, 'prototype.html')))
+    // Built scripts carry a content hash in their name; maps, models and textures keep theirs and are revalidated.
+    app.get(/^\/(assets|models|textures|routes)\/(.+)$/, (req, res) => {
+      const hashed = req.params[0] === 'assets'
+      res.sendFile(`${req.params[0]}/${req.params[1]}`, { root: dist, dotfiles: 'deny', maxAge: hashed ? '1y' : 0, immutable: hashed }, error => { if (error && !res.headersSent) res.status(404).end() })
     })
   },
 })

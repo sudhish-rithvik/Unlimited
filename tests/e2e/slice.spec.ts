@@ -1,0 +1,80 @@
+import { expect, test, type Page } from '@playwright/test'
+
+/* The page exposes the running game as window.__game for these checks. */
+type Hook = { phase: string; autopilot: boolean; hits: number; clock: number; v: { s: number; d: number; vx: number; vz: number; eliminated: boolean; damage: { front: number } }; stage: { gpu: string }; place(s: number, lane: number, speed?: number): void; start(run: string, at?: number): void; traffic: { cars: { s: number; d: number; v: number; desired: number; dir: number; lane: number; kind: string }[] } }
+declare global { interface Window { __game: Hook } }
+
+async function open(page: Page, query = '') {
+  const problems: string[] = []
+  page.on('pageerror', e => problems.push(e.message))
+  page.on('console', m => { if (m.type() === 'error' || /uncaptured|Unable to compile/i.test(m.text())) problems.push(m.text().slice(0, 300)) })
+  page.on('response', r => { if (r.status() >= 400) problems.push(`${r.status()} ${r.url()}`) })
+  page.on('request', r => { if (!/^(blob|data):|localhost/.test(r.url())) problems.push(`outside request: ${r.url()}`) })
+  await page.goto(`/?q=low${query}`)
+  await expect(page.locator('#loading')).toBeHidden({ timeout: 20_000 })
+  return problems
+}
+const speed = (page: Page) => page.evaluate(() => Math.hypot(window.__game.v.vx, window.__game.v.vz) * 3.6)
+
+test('starts from the menu and drives with the keyboard', async ({ page }) => {
+  const problems = await open(page)
+  await page.getByRole('button', { name: /Full route/ }).click()
+  await expect.poll(() => page.evaluate(() => window.__game.phase), { timeout: 10_000 }).toBe('driving')
+  await page.keyboard.down('KeyW')
+  await expect.poll(() => speed(page), { timeout: 15_000 }).toBeGreaterThan(80)
+  const before = await page.evaluate(() => window.__game.v.d)
+  await page.keyboard.down('KeyA'); await page.waitForTimeout(500); await page.keyboard.up('KeyA'); await page.waitForTimeout(600)
+  expect(await page.evaluate(() => window.__game.v.d)).toBeLessThan(before - 0.15)
+  await page.keyboard.up('KeyW'); await page.keyboard.down('KeyS')
+  await expect.poll(() => speed(page), { timeout: 10_000 }).toBeLessThan(15)
+  await page.keyboard.up('KeyS')
+  expect(problems).toEqual([])
+})
+
+test('pauses, resumes and changes camera', async ({ page }) => {
+  const problems = await open(page, '&run=free')
+  await expect.poll(() => page.evaluate(() => window.__game.phase)).toBe('driving')
+  for (let i = 0; i < 7; i++) { await page.keyboard.press('KeyC'); await page.waitForTimeout(150) }
+  await page.keyboard.press('KeyP')
+  await expect(page.getByRole('heading', { name: 'Paused' })).toBeVisible()
+  const at = await page.evaluate(() => window.__game.v.s); await page.waitForTimeout(400)
+  expect(await page.evaluate(() => window.__game.v.s)).toBe(at)
+  await page.getByRole('button', { name: 'Continue' }).click()
+  expect(await page.evaluate(() => window.__game.phase)).toBe('driving')
+  expect(problems).toEqual([])
+})
+
+test('finishes a run and shows the result', async ({ page }) => {
+  const problems = await open(page)
+  await page.evaluate(() => { document.querySelector<HTMLButtonElement>('[data-run=sprint]')!.click(); window.__game.autopilot = true; window.__game.start('sprint', 14500) })
+  await expect(page.getByRole('heading', { name: 'Finished' })).toBeVisible({ timeout: 40_000 })
+  await expect(page.locator('#sheet-list')).toContainText('0.4 km')
+  expect(problems).toEqual([])
+})
+
+test('a fast crash into a lorry ends the run', async ({ page }) => {
+  const problems = await open(page, '&run=free')
+  await page.evaluate(() => {
+    const g = window.__game; g.place(12000, 1, 70); g.traffic.cars.length = 0
+    g.traffic.cars.push({ id: 1, kind: 'truck', dir: 1, lane: 1, paint: 0, s: 12040, d: g.v.d, v: 0, accel: 0, desired: 0.1, signal: 0, drift: 0, patience: 1e9, headway: 1, brake: true } as never)
+  })
+  await expect.poll(() => page.evaluate(() => window.__game.v.eliminated), { timeout: 8_000 }).toBe(true)
+  await expect(page.getByRole('heading', { name: 'Out of the race' })).toBeVisible({ timeout: 10_000 })
+  expect(await page.evaluate(() => window.__game.v.damage.front)).toBeGreaterThan(0.5)
+  expect(problems).toEqual([])
+})
+
+test('runs on WebGL2 when WebGPU is not used', async ({ page }) => {
+  const problems = await open(page, '&webgl=1&run=free')
+  expect(await page.evaluate(() => window.__game.stage.gpu)).toBe('WebGL2')
+  await page.evaluate(() => { window.__game.autopilot = true; window.__game.place(9000, 1, 50) })
+  const from = await page.evaluate(() => window.__game.v.s); await page.waitForTimeout(2500)
+  expect(await page.evaluate(() => window.__game.v.s)).toBeGreaterThan(from + 60)
+  expect(problems).toEqual([])
+})
+
+test('the earlier online version still opens', async ({ page }) => {
+  const response = await page.goto('/prototype.html')
+  expect(response!.status()).toBe(200)
+  await expect(page.getByRole('button', { name: /SOLO PRACTICE/ })).toBeVisible()
+})
