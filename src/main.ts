@@ -1,6 +1,7 @@
 import './style.css'
 import { PAINTS } from './client/heroCar.ts'
 import { Game, type Run, type Settings } from './client/game.ts'
+import { Online, type Lobby } from './client/online.ts'
 import { $, clock, drawRoute } from './client/hud.ts'
 
 const query = new URLSearchParams(location.search)
@@ -19,6 +20,7 @@ async function main() {
   const game = await Game.create($<HTMLCanvasElement>('view'), settings, query.has('webgl'), progress)
   Object.assign(window, { __game: game })
   await new Promise<void>(done => { const wait = () => { if (game.busy || !game.stage.scene.isReady()) setTimeout(wait, 60); else done() }; wait() })
+  game.held = false
   progress(1, 'Ready')
   $('loading').hidden = true
   const { road } = game
@@ -32,8 +34,8 @@ async function main() {
     el.addEventListener('change', () => { const reload = change(el.value); store(); if (reload) { query.delete('q'); query.delete('sky'); location.search = query.toString() } else game.apply(settings) })
   }
   for (const name of Object.keys(PAINTS)) $('set-paint').append(new Option(name[0].toUpperCase() + name.slice(1), name))
+  select('set-paint', settings.paint, v => { settings.paint = v as Settings['paint']; return false })
   // These rebuild materials or buffers, so the page starts again with the new choice.
-  select('set-paint', settings.paint, v => { settings.paint = v as Settings['paint']; return true })
   select('set-sky', settings.sky, v => { settings.sky = v as Settings['sky']; return true })
   select('set-quality', settings.quality, v => { settings.quality = v as Settings['quality']; return true })
   select('set-traffic', String(settings.traffic), v => { settings.traffic = +v; return false })
@@ -42,8 +44,12 @@ async function main() {
   const volume = $<HTMLInputElement>('set-volume'); volume.value = String(settings.volume)
   volume.addEventListener('input', () => { settings.volume = +volume.value; store(); game.apply(settings) })
 
-  let last: Run = 'sprint'
-  const menu = () => { game.toMenu(); $('menu').hidden = false; $('hud').hidden = true; $('sheet').hidden = true }
+  let last: Run = 'sprint', online: Online | undefined
+  const menu = () => {
+    online?.leave(); online = undefined; game.endOnline(); game.toMenu()
+    $('menu').hidden = false; $('hud').hidden = $('sheet').hidden = $('lobby').hidden = $('standings').hidden = true
+    if (query.has('room')) { query.delete('room'); history.replaceState(null, '', `${location.pathname}${query.size ? `?${query}` : ''}`) }
+  }
   const go = (run: Run) => {
     last = run
     void game.audio.start().catch(error => console.warn('Sound is unavailable.', error))
@@ -54,17 +60,84 @@ async function main() {
   const sheet = (title: string, text: string, rows: [string, string][], action: string, press: () => void) => {
     $('sheet-title').textContent = title; $('sheet-text').textContent = text
     $('sheet-list').replaceChildren(...rows.flatMap(([a, b]) => { const dt = document.createElement('dt'), dd = document.createElement('dd'); dt.textContent = a; dd.textContent = b; return [dt, dd] }))
-    const b = $<HTMLButtonElement>('sheet-main'); b.textContent = action; b.onclick = press
+    const b = $<HTMLButtonElement>('sheet-main'); b.hidden = false; b.textContent = action; b.onclick = press
     $('sheet').hidden = false; b.focus()
   }
   for (const b of document.querySelectorAll<HTMLButtonElement>('[data-run]')) b.addEventListener('click', () => go(b.dataset.run as Run))
   $('sheet-menu').addEventListener('click', menu)
-  game.onPause = paused => { if (paused) sheet('Paused', '', [], 'Continue', () => game.pause()); else $('sheet').hidden = true }
+  game.onPause = paused => { if (paused) sheet(online ? 'The race goes on' : 'Paused', online ? 'Your car rolls on without you.' : '', [], 'Continue', () => game.pause()); else $('sheet').hidden = true }
   game.onOver = r => sheet(r.finished ? 'Finished' : 'Out of the race', r.finished ? '' : `${r.cause}. The car could not go on.`, [
     ['Time', clock(r.time)], ['Distance', `${(r.distance / 1000).toFixed(1)} km`], ['Average', `${Math.round(r.distance / Math.max(1, r.time) * 3.6)} km/h`], ['Top speed', `${Math.round(r.top * 3.6)} km/h`], ['Impacts', String(r.hits)],
   ], 'Drive again', () => go(last))
 
+  // Online lobby
+  const NAME = 'unlimited.name', nameField = $<HTMLInputElement>('my-name'), mainButton = $<HTMLButtonElement>('lobby-main'), say = (t: string) => { $('lobby-text').textContent = t }
+  try { nameField.value = localStorage.getItem(NAME) ?? '' } catch { /* storage is optional */ }
+  const me = () => ({ name: nameField.value, paint: settings.paint, automatic: settings.automatic, steering: settings.steering })
+  const showLobby = () => { $('menu').hidden = true; $('lobby').hidden = false; $('lobby-open').hidden = !online; mainButton.disabled = false; if (!online) { mainButton.textContent = query.has('room') ? 'Join race' : 'Create lobby'; say(''); nameField.focus() } }
+  const drawLobby = (l: Lobby) => {
+    if (!online) return
+    const own = l.players[online.index], hosting = online.hosting, waiting = l.players.filter(p => p.id !== l.host && !p.ready).length
+    $('seats').replaceChildren(...l.players.map(p => {
+      const li = document.createElement('li'), dot = document.createElement('i'), state = document.createElement('span')
+      dot.style.background = PAINTS[p.paint as keyof typeof PAINTS]; state.textContent = !p.connected ? 'Reconnecting' : p.id === l.host ? 'Host' : p.ready ? 'Ready' : 'Not ready'
+      li.append(dot, p.name, state); return li
+    }))
+    const url = new URL(location.pathname, location.origin); url.searchParams.set('room', online.room.roomId); $<HTMLInputElement>('invite').value = url.href
+    const run = $<HTMLSelectElement>('lobby-run'), traffic = $<HTMLSelectElement>('lobby-traffic')
+    run.value = l.run; traffic.value = String(l.density); run.disabled = traffic.disabled = !hosting
+    mainButton.textContent = hosting ? 'Start race' : own?.ready ? 'Not ready' : 'Ready'
+    mainButton.disabled = hosting && waiting > 0
+    say(hosting ? waiting ? `Waiting for ${waiting} ${waiting === 1 ? 'player' : 'players'} to be ready.` : l.players.length > 1 ? 'Everyone is ready.' : 'Send the invite link to your friends, or start alone.' : own?.ready ? 'Waiting for the host to start.' : '')
+  }
+  const results = (l: Lobby) => {
+    if (!online) return
+    const place = l.order.indexOf(online.index) + 1, own = l.players[online.index]
+    sheet(own?.finish ? `Place ${place} of ${l.players.length}` : own?.out ? 'Out of the race' : 'Race over', online.hosting ? '' : 'The host can open the lobby again.',
+      l.order.map((i, n) => { const p = l.players[i]; return [`${n + 1}. ${p.name}`, p.finish ? clock(p.finish) : `${p.left ? 'Left' : p.out ? 'Out' : 'Not finished'}, km ${(p.s / 1000).toFixed(1)}`] as [string, string] }),
+      'Back to the lobby', () => online?.send('again'))
+    $<HTMLButtonElement>('sheet-main').hidden = !online.hosting
+  }
+  let shown: Lobby['phase'] = 'lobby'
+  const connect = async () => {
+    mainButton.disabled = true; say('Connecting')
+    try { localStorage.setItem(NAME, nameField.value) } catch { /* storage is optional */ }
+    try {
+      const made = online = await Online.open(game.terrain, game.spec, me(), query.get('room') ?? undefined)
+      shown = 'lobby'
+      made.onLobby = l => {
+        if (online !== made) return
+        if (l.phase === 'lobby') {
+          if (shown !== 'lobby') { game.endOnline(); game.toMenu(); $('hud').hidden = $('sheet').hidden = $('standings').hidden = true }
+          showLobby(); drawLobby(l)
+        } else if (l.phase === 'countdown' && shown !== 'countdown') {
+          void game.audio.start().catch(error => console.warn('Sound is unavailable.', error))
+          $('lobby').hidden = $('sheet').hidden = $('menu').hidden = true; $('hud').hidden = $('standings').hidden = false
+          ;(document.activeElement as HTMLElement | null)?.blur()
+          game.startOnline(made, l)
+        } else if (l.phase === 'results') { game.phase = 'over'; game.input.active = false; results(l) }
+        shown = l.phase
+      }
+      made.onDrop = down => { if (!$('hud').hidden) game.hud.notice(down ? 'Connection lost, trying again' : 'Connected again'); else say(down ? 'Connection lost, trying again.' : '') }
+      made.onEnd = text => { if (online !== made) return; online = undefined; menu(); if (text) { showLobby(); say(text) } }
+      if (made.lobby) made.onLobby(made.lobby)
+    } catch (error) {
+      console.warn(error); online = undefined; mainButton.disabled = false
+      say(query.has('room') ? 'Could not join. The lobby may be closed, full or already racing.' : 'The race server does not answer. Racing alone still works.')
+    }
+  }
+  $('friends').addEventListener('click', showLobby)
+  $('lobby-form').addEventListener('submit', e => { e.preventDefault(); if (!online) void connect(); else if (online.hosting) online.send('start'); else online.send('me', { ...me(), ready: !online.lobby?.players[online.index]?.ready }) })
+  $('lobby-leave').addEventListener('click', menu)
+  nameField.addEventListener('change', () => online?.send('me', me()))
+  for (const id of ['lobby-run', 'lobby-traffic']) $(id).addEventListener('change', () => online?.send('settings', { run: $<HTMLSelectElement>('lobby-run').value, density: +$<HTMLSelectElement>('lobby-traffic').value }))
+  $('copy').addEventListener('click', async () => {
+    const field = $<HTMLInputElement>('invite')
+    try { await navigator.clipboard.writeText(field.value); say('Invite link copied.') } catch { field.select(); say('Copy the marked link.') }
+  })
+
   $('menu').hidden = false
+  if (query.has('room')) showLobby()
   if (query.has('run')) go(query.get('run') as Run)
 }
 

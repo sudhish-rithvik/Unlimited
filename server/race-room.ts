@@ -1,0 +1,141 @@
+import { readFile } from 'node:fs/promises'
+import { Room, type Client } from '@colyseus/core'
+import { clamp } from '../src/shared/math.ts'
+import { Road, type RouteData } from '../src/shared/road.ts'
+import { packCar, packOther, packState, SEATS, Session, type Player } from '../src/shared/session.ts'
+import { Terrain } from '../src/shared/terrain.ts'
+import { TICK } from '../src/shared/vehicle.ts'
+
+let map: Promise<Terrain> | undefined
+/** The map is read once and shared by all rooms. */
+const loadMap = () => map ??= (async () => {
+  const [text, bin] = await Promise.all([readFile('public/routes/a9.json', 'utf8'), readFile('public/routes/a9.bin')])
+  return Terrain.load(new Road(JSON.parse(text) as RouteData), bin.buffer.slice(bin.byteOffset, bin.byteOffset + bin.byteLength) as ArrayBuffer)
+})()
+
+const object = (v: unknown): Record<string, unknown> => typeof v === 'object' && v !== null ? v as Record<string, unknown> : {}
+const number = (v: unknown, lo: number, hi: number) => typeof v === 'number' && Number.isFinite(v) ? clamp(v, lo, hi) : 0
+const COLOURS = ['carmine', 'silver', 'graphite', 'blue', 'green', 'white', 'orange', 'yellow']
+const cleanName = (v: unknown) => (typeof v === 'string' ? v.replace(/[\p{C}\s]+/gu, ' ').trim().slice(0, 18) : '') || 'Driver'
+
+/** Private race for up to eight players. All rules and physics live in the shared `Session`. */
+export class RaceRoom extends Room {
+  maxClients = SEATS
+  maxMessagesPerSecond = 150
+  private session!: Session
+  private host = ''
+
+  async onCreate() {
+    this.session = new Session(await loadMap())
+    void this.setPrivate(true)
+    const { session } = this
+    const player = (client: Client) => session.players.find(p => p.id === client.sessionId)
+
+    this.onMessage('hello', () => this.tell())
+    this.onMessage('me', (client, data: unknown) => {
+      const p = player(client), d = object(data)
+      if (!p || session.phase !== 'lobby' && session.phase !== 'results') return
+      this.describe(p, d)
+      if (typeof d.ready === 'boolean') p.ready = d.ready
+      this.tell()
+    })
+    this.onMessage('settings', (client, data: unknown) => {
+      if (client.sessionId !== this.host || session.phase !== 'lobby') return
+      const d = object(data)
+      if (d.run === 'sprint' || d.run === 'full') session.run = d.run
+      if (d.density === 0.5 || d.density === 1 || d.density === 1.5) session.density = d.density
+      this.tell()
+    })
+    this.onMessage('start', client => {
+      if (client.sessionId !== this.host || session.phase !== 'lobby' || session.players.some(p => p.id !== this.host && !p.ready)) return
+      void this.lock()
+      session.start(Math.floor(Math.random() * 1e6))
+      this.tell()
+    })
+    this.onMessage('again', client => {
+      if (client.sessionId !== this.host || session.phase !== 'results') return
+      session.lobby(); void this.unlock(); this.tell()
+    })
+    // [first sequence number, then per tick: throttle, brake, steer, handbrake, shift]
+    this.onMessage('i', (client, data: unknown) => {
+      const p = player(client)
+      if (!p || !Array.isArray(data) || data.length > 61 || !Number.isSafeInteger(data[0])) return
+      for (let i = 1, seq = data[0] as number; i + 4 < data.length; i += 5, seq++) session.input(p, seq, {
+        throttle: number(data[i], 0, 1), brake: number(data[i + 1], 0, 1), steer: number(data[i + 2], -1, 1), handbrake: data[i + 3] === 1, shift: Math.round(number(data[i + 4], -1, 1)),
+      })
+    })
+    this.onMessage('recover', client => { const p = player(client); if (p) session.recover(p) })
+    this.onMessage('watch', (client, index: unknown) => { const p = player(client); if (p) p.watch = Math.round(number(index, 0, SEATS - 1)) })
+
+    let late = 0, phase = session.phase
+    this.setSimulationInterval(delta => {
+      late = Math.min(late + delta / 1000, 0.25)
+      while (late >= TICK) {
+        late -= TICK
+        session.step()
+        if (session.phase !== 'lobby' && session.tick % 3 === 0) this.snapshot(session.tick % 6 === 0)
+      }
+      if (session.phase !== phase) { phase = session.phase; if (phase === 'results') this.snapshot(true); this.tell() }
+    }, 1000 / 60)
+  }
+
+  private describe(p: Player, d: Record<string, unknown>) {
+    if ('name' in d) p.name = cleanName(d.name)
+    if (typeof d.paint === 'string' && COLOURS.includes(d.paint)) p.paint = d.paint
+    if (typeof d.automatic === 'boolean') p.assists.automatic = d.automatic
+    if ('steering' in d) p.assists.steering = number(d.steering, 0, 1)
+  }
+
+  /** Lobby and results, sent when something changes. */
+  private tell() {
+    const { session } = this
+    this.broadcast('lobby', {
+      phase: session.phase, host: this.host, run: session.run, density: session.density, order: session.ranking(),
+      players: session.players.map(p => ({ id: p.id, name: p.name, paint: p.paint, ready: p.ready, connected: p.connected, left: p.left, finish: p.finish, out: p.v.eliminated, s: Math.round(p.v.s), top: p.top, hits: p.hits })),
+    })
+  }
+
+  /** Twenty times a second: own car in full, the others in brief. Traffic near the player ten times a second. */
+  private snapshot(traffic: boolean) {
+    const { session } = this, others = session.players.map(packOther), { hits } = session
+    session.hits = []
+    for (const client of this.clients) {
+      const index = session.players.findIndex(p => p.id === client.sessionId), p = session.players[index]
+      if (!p) continue
+      client.send('s', [session.tick, session.phase === 'countdown' ? 0 : session.phase === 'race' ? 1 : 2, session.time, p.ack, packState(p.v), p.penalty, others.filter((_, i) => i !== index), hits])
+      if (!traffic) continue
+      const seen = p.finish || p.v.eliminated ? session.players[p.watch] ?? p : p
+      client.send('t', [session.tick, ...session.traffic.cars.filter(c => c.s > seen.v.s - 350 && c.s < seen.v.s + 1300).map(packCar)])
+    }
+  }
+
+  onJoin(client: Client, options: unknown) {
+    if (this.session.phase !== 'lobby') throw new Error('The race has already started.')
+    const d = object(options), p = this.session.add(client.sessionId, cleanName(d.name), 'carmine')
+    this.describe(p, d)
+    this.host ||= client.sessionId
+    this.tell()
+  }
+
+  onDrop(client: Client) {
+    const p = this.session.players.find(p => p.id === client.sessionId)
+    if (p) p.connected = false
+    this.allowReconnection(client, 20).catch(() => { /* `onLeave` follows */ })
+    this.tell()
+  }
+
+  onReconnect(client: Client) {
+    const p = this.session.players.find(p => p.id === client.sessionId)
+    if (p) p.connected = true
+    this.tell()
+  }
+
+  onLeave(client: Client) {
+    const { session } = this, p = session.players.find(p => p.id === client.sessionId)
+    if (!p) return
+    p.left = true; p.connected = false
+    if (session.phase === 'lobby') session.players = session.players.filter(q => q !== p)
+    if (this.host === client.sessionId) this.host = session.players.find(q => !q.left && q.connected)?.id ?? session.players.find(q => !q.left)?.id ?? ''
+    this.tell()
+  }
+}

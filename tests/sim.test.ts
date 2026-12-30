@@ -151,3 +151,11 @@ test('a rear-end collision marks the right ends of both vehicles', () => {
   const harm = traffic.cars[0].harm!
   assert.ok(harm[1] > 0.5 && harm[0] === 0 && harm[2] === 0 && harm[3] === 0, `rear only, got ${harm}`)
 })
+
+test('with steering help the car launches straight on a sloping road', () => {
+  for (const s of [300, 2000, 6900, 12000]) {
+    const v = createVehicle(CARS[0], terrain, s, road.laneCentre(1)), yaw = v.yaw
+    while (forwardSpeed(v) < 23) stepVehicle(v, CARS[0], { ...idleControls(), throttle: 1 }, defaultAssists(), terrain)
+    assert.ok(Math.abs(v.yaw - yaw) < 0.03, `turned ${(v.yaw - yaw).toFixed(3)} rad at ${s} m`)
+  }
+})

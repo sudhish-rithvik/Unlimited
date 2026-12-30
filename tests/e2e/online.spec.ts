@@ -1,0 +1,96 @@
+import { expect, test, type Browser, type Page } from '@playwright/test'
+
+/* Two real browsers against the real server. */
+type Hook = { autopilot: boolean; phase: string; watching: number; clock: number; v: { s: number; d: number; vx: number; vz: number; eliminated: boolean }; online?: { corrections: number; seq: number; others: Map<number, { s: number; x: number; z: number; out: boolean }>; error: { x: number; z: number }; room: unknown }; rivals: { pose(i: number): { x: number; z: number } | undefined }; now: { x: number; z: number } }
+const game = <T>(page: Page, f: (g: Hook) => T) => page.evaluate(`(${f.toString()})(window.__game)`) as Promise<T>
+
+async function open(page: Page, url: string, problems: string[]) {
+  page.on('pageerror', e => problems.push(e.message))
+  page.on('console', m => { if (m.type() === 'error') problems.push(m.text().slice(0, 300)) })
+  await page.goto(url)
+  await expect(page.locator('#loading')).toBeHidden({ timeout: 20_000 })
+}
+
+// Playwright leaves contexts opened by hand running, and two forgotten games slow down every later test.
+test.afterEach(({ browser }) => Promise.all(browser.contexts().map(c => c.close())))
+
+/** Two pages in one lobby, both ready to drive. */
+async function pair(browser: Browser, problems: string[]) {
+  const options = { viewport: { width: 960, height: 540 } }
+  const [a, b] = await Promise.all([browser.newContext(options).then(c => c.newPage()), browser.newContext(options).then(c => c.newPage())])
+  await open(a, '/?q=low', problems)
+  await a.getByRole('button', { name: /Race with friends/ }).click()
+  await a.getByLabel('Your name').fill('Ada')
+  await a.getByRole('button', { name: 'Create lobby' }).click()
+  await expect(a.locator('#seats li')).toHaveCount(1)
+  const link = await a.getByLabel('Invite link').inputValue()
+  await open(b, `${link}&q=low`, problems)
+  await b.getByLabel('Your name').fill('Ben')
+  await b.getByRole('button', { name: 'Join race' }).click()
+  await expect(a.locator('#seats')).toContainText('Ben')
+  await expect(a.getByRole('button', { name: 'Start race' })).toBeDisabled()
+  await b.getByRole('button', { name: 'Ready', exact: true }).click()
+  await a.getByRole('button', { name: 'Start race' }).click()
+  for (const p of [a, b]) await expect.poll(() => game(p, g => g.phase), { timeout: 15_000 }).toBe('driving')
+  return [a, b] as const
+}
+
+test('two players meet by invite, race and see each other', async ({ browser }) => {
+  const problems: string[] = [], [a, b] = await pair(browser, problems)
+  // One sets off first: two autopilots side by side may pick the same free lane and touch, which rightly causes corrections.
+  await game(a, g => { g.autopilot = true })
+  await expect.poll(() => game(a, g => g.v.s - g.online!.others.get(1)!.s), { timeout: 15_000 }).toBeGreaterThan(40)
+  await game(b, g => { g.autopilot = true })
+  await expect.poll(() => game(b, g => Math.hypot(g.v.vx, g.v.vz)), { timeout: 10_000 }).toBeGreaterThan(20)
+  await expect(a.locator('#standings li')).toHaveCount(2)
+  // Each browser shows the other car close to where that player sees it.
+  const [own, seen] = await Promise.all([game(b, g => ({ x: g.now.x, z: g.now.z })), game(a, g => g.rivals.pose(1)!)])
+  expect(Math.hypot(own.x - seen.x, own.z - seen.z)).toBeLessThan(12)
+  // Undisturbed driving needs hardly any corrections.
+  const fixes = await game(a, g => ({ n: g.online!.corrections, seq: g.online!.seq }))
+  console.log(`corrections ${fixes.n} in ${fixes.seq} inputs`)
+  expect(fixes.n).toBeLessThan(4)
+  // A lost connection comes back and the race goes on.
+  const before = await game(b, g => { void (g.online!.room as unknown as { leave(consented: boolean): void }).leave(false); return g.online!.seq })
+  await expect(a.locator('#standings li')).toHaveCount(2)
+  await expect.poll(() => game(b, g => g.online ? g.online.seq : -1), { timeout: 15_000 }).toBeGreaterThan(before + 240)
+  await expect.poll(async () => { const [o, s] = await Promise.all([game(b, g => g.v.s), game(a, g => g.online!.others.get(1)!.s)]); return Math.abs(o - s) }, { timeout: 10_000 }).toBeLessThan(25)
+  expect(await game(b, g => g.phase)).toBe('driving')
+  // One leaves; the other drives on.
+  await b.keyboard.press('KeyP')
+  await b.getByRole('button', { name: 'Main menu' }).click()
+  await expect(b.locator('#menu')).toBeVisible()
+  await expect(a.locator('#standings')).toContainText('Left')
+  expect(await game(a, g => g.phase)).toBe('driving')
+  expect(problems).toEqual([])
+})
+
+test('a crashed player rides along in the other car', async ({ browser }) => {
+  const problems: string[] = [], [a, b] = await pair(browser, problems)
+  await game(a, g => { g.autopilot = true })
+  await b.keyboard.down('KeyW')
+  await expect.poll(() => game(b, g => Math.hypot(g.v.vx, g.v.vz)), { timeout: 15_000 }).toBeGreaterThan(45)
+  // Swerve from barrier to barrier at full throttle until the car gives up.
+  for (let i = 0; i < 20 && !await game(b, g => g.v.eliminated); i++) {
+    const key = i % 2 ? 'KeyD' : 'KeyA'
+    await b.keyboard.down(key); await b.waitForTimeout(1600); await b.keyboard.up(key)
+  }
+  expect(await game(b, g => g.v.eliminated)).toBe(true)
+  await b.keyboard.up('KeyW')
+  await expect.poll(() => game(b, g => g.watching), { timeout: 8_000 }).toBe(0)
+  await expect(a.locator('#standings')).toContainText('Out')
+  await b.screenshot({ path: 'test-results/watch.png' })
+  for (let i = 0; i < 5; i++) await b.keyboard.press('KeyC')
+  await b.waitForTimeout(500)
+  await b.screenshot({ path: 'test-results/passenger.png' })
+  // With nobody left racing the result appears, and the lobby can be opened again.
+  await a.keyboard.press('KeyP')
+  await a.getByRole('button', { name: 'Main menu' }).click()
+  await expect(b.getByRole('heading', { name: 'Out of the race' })).toBeVisible({ timeout: 10_000 })
+  await expect(b.locator('#sheet-list')).toContainText('Ada')
+  await b.screenshot({ path: 'test-results/results.png' })
+  await b.getByRole('button', { name: 'Back to the lobby' }).click()
+  await expect(b.getByRole('button', { name: 'Start race' })).toBeEnabled()
+  await expect(b.locator('#seats li')).toHaveCount(1)
+  expect(problems).toEqual([])
+})

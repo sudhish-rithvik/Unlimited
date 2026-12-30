@@ -86,6 +86,8 @@ export function stepVehicle(v: VehicleState, spec: CarSpec, input: Controls, ass
   const damage = v.damage
   const speed = forwardSpeed(v)
   const target = clamp(input.steer, -1, 1) * steeringLimit(spec, Math.abs(speed), assists.steering) * (1 - 0.35 * damage.steering)
+    // With steering help, a centred wheel holds the car straight against wheelspin and the slope of the road.
+    - assists.steering * Math.max(0, 1 - Math.abs(input.steer) * 5) * smoothstep(1, 4, speed) * clamp(v.yawRate * spec.wheelbase / Math.max(speed, 6) * 4, -0.05, 0.05)
     + damage.steering * 0.02 + damage.wheels * 0.012 * Math.sin(v.s * 1.7)
   const rate = Math.abs(target) < Math.abs(v.steer) ? 4.6 : lerp(2.6, 1.1, smoothstep(10, 60, Math.abs(speed)))
   v.steer += clamp(target - v.steer, -rate * dt * spec.steer * 1.6, rate * dt * spec.steer * 1.6)

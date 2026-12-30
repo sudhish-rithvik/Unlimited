@@ -2,6 +2,7 @@ import { existsSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { Room, Server, type Client } from '@colyseus/core'
 import { WebSocketTransport } from '@colyseus/ws-transport'
+import { RaceRoom } from './race-room.ts'
 import { addDriver, advance, CAPACITY, cars, newRace, start, STEP, type Input } from '../src/race.ts'
 
 class HighwayRoom extends Room {
@@ -85,6 +86,8 @@ const game = new Server({
     })
   },
 })
+game.define('race', RaceRoom)
+// The earlier version of the game.
 game.define('a9', HighwayRoom)
 
 if (!existsSync(resolve(dist, 'index.html'))) console.warn('Run npm run build to serve the game from this process.')

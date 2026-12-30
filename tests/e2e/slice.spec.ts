@@ -1,7 +1,7 @@
 import { expect, test, type Page } from '@playwright/test'
 
 /* The page exposes the running game as window.__game for these checks. */
-type Hook = { phase: string; autopilot: boolean; hits: number; clock: number; v: { s: number; d: number; vx: number; vz: number; eliminated: boolean; damage: { front: number } }; stage: { gpu: string }; parts: { hero: { wear: { parts: { harm: Float32Array }[] } } }; place(s: number, lane: number, speed?: number): void; start(run: string, at?: number): void; traffic: { cars: { s: number; d: number; v: number; desired: number; dir: number; lane: number; kind: string }[] } }
+type Hook = { phase: string; autopilot: boolean; hits: number; clock: number; v: { s: number; d: number; yaw: number; vx: number; vz: number; eliminated: boolean; damage: { front: number } }; stage: { gpu: string }; parts: { hero: { wear: { parts: { harm: Float32Array }[] } } }; place(s: number, lane: number, speed?: number): void; start(run: string, at?: number): void; traffic: { cars: { s: number; d: number; v: number; desired: number; dir: number; lane: number; kind: string }[] } }
 declare global { interface Window { __game: Hook } }
 
 async function open(page: Page, query = '') {
@@ -22,9 +22,10 @@ test('starts from the menu and drives with the keyboard', async ({ page }) => {
   await expect.poll(() => page.evaluate(() => window.__game.phase), { timeout: 10_000 }).toBe('driving')
   await page.keyboard.down('KeyW')
   await expect.poll(() => speed(page), { timeout: 15_000 }).toBeGreaterThan(80)
-  const before = await page.evaluate(() => window.__game.v.d)
+  const heading = () => page.evaluate(() => window.__game.v.yaw)
+  const before = await heading()
   await page.keyboard.down('KeyA'); await page.waitForTimeout(500); await page.keyboard.up('KeyA'); await page.waitForTimeout(600)
-  expect(await page.evaluate(() => window.__game.v.d)).toBeLessThan(before - 0.15)
+  expect(await heading()).toBeLessThan(before - 0.05)
   await page.keyboard.up('KeyW'); await page.keyboard.down('KeyS')
   await expect.poll(() => speed(page), { timeout: 10_000 }).toBeLessThan(15)
   await page.keyboard.up('KeyS')

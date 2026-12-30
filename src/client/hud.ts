@@ -18,23 +18,34 @@ export class Hud {
   }
   count(value: string) { this.text('count', value) }
 
-  update(v: VehicleState, spec: CarSpec, road: Road, speed: number, time: number, from: number, to: number, timed: boolean) {
+  update(v: VehicleState, spec: CarSpec, road: Road, shown: { speed: number; rpm: number; gear: number; s: number }, time: number, from: number, to: number, timed: boolean) {
     if (this.frame++ % 2) return
-    this.gauge(v, spec, speed)
+    this.gauge(shown, spec)
     this.text('time', timed ? clock(time) : 'Free drive')
-    const left = Math.max(0, to - v.s)
-    this.text('remaining', timed ? `${(left / 1000).toFixed(1)} km to go` : `km ${(v.s / 1000).toFixed(1)}`)
-    $('progress').style.width = `${Math.min(100, Math.max(0, (v.s - from) / (to - from) * 100))}%`
+    const { s } = shown, left = Math.max(0, to - s)
+    this.text('remaining', timed ? `${(left / 1000).toFixed(1)} km to go` : `km ${(s / 1000).toFixed(1)}`)
+    $('progress').style.width = `${Math.min(100, Math.max(0, (s - from) / (to - from) * 100))}%`
     $('progress').parentElement!.style.visibility = timed ? '' : 'hidden'
-    const exit = road.data.exits.find(e => !e.kind && e.s > v.s)
-    const key = exit ? `${exit.name}/${Math.round((exit.s - v.s) / 100)}` : ''
+    const exit = road.data.exits.find(e => !e.kind && e.s > s)
+    const key = exit ? `${exit.name}/${Math.round((exit.s - s) / 100)}` : ''
     if (this.shown.next !== key) {
       this.shown.next = key
       const b = document.createElement('b'); b.textContent = exit?.name ?? road.data.to
-      $('next').replaceChildren(b, exit ? `${((exit.s - v.s) / 1000).toFixed(1)} km` : '')
+      $('next').replaceChildren(b, exit ? `${((exit.s - s) / 1000).toFixed(1)} km` : '')
     }
-    const limit = road.limit(v.s); this.text('limit', limit ? String(limit) : '')
+    const limit = road.limit(s); this.text('limit', limit ? String(limit) : '')
     this.condition(v.damage, v.eliminated)
+  }
+
+  /** Order in an online race with the gap to the leader. */
+  standings(rows: { name: string; me: boolean; note: string }[]) {
+    const key = JSON.stringify(rows); if (this.shown.standings === key) return
+    this.shown.standings = key
+    $('standings').replaceChildren(...rows.map((r, i) => {
+      const li = document.createElement('li'), place = document.createElement('b'), note = document.createElement('span'); li.classList.toggle('me', r.me)
+      place.textContent = String(i + 1); note.textContent = r.note; li.append(place, r.name, note)
+      return li
+    }))
   }
 
   private condition(d: Damage, out: boolean) {
@@ -49,7 +60,7 @@ export class Hud {
     this.text('d-text', out ? 'Out of the race' : worst ? `${worst[1]} damaged` : '')
   }
 
-  private gauge(v: VehicleState, spec: CarSpec, speed: number) {
+  private gauge(v: { speed: number; rpm: number; gear: number }, spec: CarSpec) {
     const g = this.dial, c = 220, from = Math.PI * 0.75, span = Math.PI * 1.5, max = Math.ceil(spec.redline / 1000 + 0.6) * 1000
     g.clearRect(0, 0, 440, 440)
     g.fillStyle = 'rgba(10,12,15,.52)'; g.beginPath(); g.arc(c, c, 214, 0, 7); g.fill()
@@ -61,7 +72,7 @@ export class Hud {
     g.fillStyle = '#e9ecee'; g.font = '600 26px "DIN Alternate","Bahnschrift",sans-serif'; g.textAlign = 'center'; g.textBaseline = 'middle'
     for (let i = 0; i <= max / 1000; i++) { const a = from + span * i * 1000 / max; g.fillText(String(i), c + Math.cos(a) * 158, c + Math.sin(a) * 158) }
     g.strokeStyle = '#fff'; g.lineWidth = 5; g.beginPath(); g.moveTo(c + Math.cos(now) * 128, c + Math.sin(now) * 128); g.lineTo(c + Math.cos(now) * 196, c + Math.sin(now) * 196); g.stroke()
-    g.fillStyle = '#fff'; g.font = '700 104px "DIN Alternate","Bahnschrift",sans-serif'; g.fillText(String(Math.round(Math.abs(speed) * 3.6)), c, c - 4)
+    g.fillStyle = '#fff'; g.font = '700 104px "DIN Alternate","Bahnschrift",sans-serif'; g.fillText(String(Math.round(Math.abs(v.speed) * 3.6)), c, c - 4)
     g.font = '500 24px "DIN Alternate","Bahnschrift",sans-serif'; g.fillStyle = '#b9c0c6'; g.fillText('km/h', c, c + 58)
     g.font = '700 58px "DIN Alternate","Bahnschrift",sans-serif'; g.fillStyle = hot ? '#ff4b36' : '#fff'; g.fillText(v.gear < 0 ? 'R' : String(v.gear), c, c + 122)
   }

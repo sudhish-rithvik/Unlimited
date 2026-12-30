@@ -6,6 +6,7 @@ import { Quaternion, Vector3 } from '@babylonjs/core/Maths/math.vector'
 import { TransformNode } from '@babylonjs/core/Meshes/transformNode'
 import { DynamicTexture } from '@babylonjs/core/Materials/Textures/dynamicTexture'
 import { PBRMaterial } from '@babylonjs/core/Materials/PBR/pbrMaterial'
+import type { AbstractMesh } from '@babylonjs/core/Meshes/abstractMesh'
 import type { VehicleState, CarSpec } from '../shared/vehicle.ts'
 import type { Stage } from './stage.ts'
 import { Wear } from './wear.ts'
@@ -30,6 +31,8 @@ export class HeroCar {
   private readonly dash?: DynamicTexture
   private glass?: PBRMaterial
   private dashAt = 0
+  private readonly paints: [PBRMaterial, number][] = []
+  private readonly inner: AbstractMesh[]
   readonly wear: Wear
 
   static container?: Promise<AssetContainer>
@@ -63,9 +66,8 @@ export class HeroCar {
       material.maxSimultaneousLights = 2
       const name = material.name
       if (name.startsWith('Paint')) {
-        const c = Color3.FromHexString(paint).toLinearSpace()
         material.albedoTexture = null
-        material.albedoColor = name.startsWith('Paint 1') ? c : c.scale(0.55)
+        this.paints.push([material, name.startsWith('Paint 1') ? 1 : 0.55])
         material.metallicTexture = null
         material.metallic = 0.55; material.roughness = 0.36
         material.clearCoat.isEnabled = true; material.clearCoat.intensity = 1; material.clearCoat.roughness = 0.035
@@ -82,6 +84,8 @@ export class HeroCar {
         material.emissiveTexture = this.dash; material.emissiveColor = Color3.White(); material.emissiveIntensity = 1.6
       }
     }
+    this.setPaint(paint)
+    this.inner = gltf.getChildMeshes().filter(m => /^(interior|steering)/.test(m.name))
     this.wear = new Wear(this.root, gltf.getChildMeshes().filter(m => /^(body|glass|interior)/.test(m.parent!.name) || /^(body|glass|interior)/.test(m.name)), spec.length, spec.width)
     for (const mesh of gltf.getChildMeshes()) {
       mesh.isPickable = false
@@ -92,6 +96,11 @@ export class HeroCar {
 
   /** The windscreen is clearer from the driver's seat than it looks from outside. */
   setInside(on: boolean) { if (this.glass) { this.glass.alpha = on ? 0.06 : 0.5; this.glass.backFaceCulling = !on } }
+
+  setPaint(hex: string) { const c = Color3.FromHexString(hex).toLinearSpace(); for (const [m, k] of this.paints) m.albedoColor = c.scale(k) }
+
+  /** Seats and dashboard cannot be made out from afar. */
+  setInterior(on: boolean) { for (const m of this.inner) m.setEnabled(on) }
 
   setVisible(on: boolean) { this.root.setEnabled(on) }
 

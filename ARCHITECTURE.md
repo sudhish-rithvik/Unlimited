@@ -2,10 +2,10 @@
 
 | Folder | Contents |
 | --- | --- |
-| `src/shared` | Simulation without any browser code: road, terrain, vehicle, traffic. Runs in Node and in the browser |
+| `src/shared` | Simulation without any browser code: road, terrain, vehicle, traffic, race rules. Runs in Node and in the browser |
 | `src/client` | Babylon.js rendering, camera, input, sound, HUD and the game loop (`game.ts`) |
 | `src/prototype`, `src/race.ts`, `src/a9.json` | The earlier game and its race rules |
-| `server` | Colyseus rooms for the earlier game, and static files |
+| `server` | Colyseus rooms (`race-room.ts` for the game, `index.ts` for the earlier one) and static files |
 | `pipeline` | Python scripts that make the map and the assets. Not needed to play |
 | `public` | Generated routes, models and textures |
 

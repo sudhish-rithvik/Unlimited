@@ -1,10 +1,10 @@
 import { clamp } from '../shared/math.ts'
 import { idleControls, type Controls } from '../shared/vehicle.ts'
 
-export type Action = 'camera' | 'pause' | 'reset' | 'mute' | 'hud'
+export type Action = 'camera' | 'pause' | 'reset' | 'mute' | 'hud' | 'next'
 const KEYS: Record<string, string> = {
   KeyW: 'throttle', ArrowUp: 'throttle', KeyS: 'brake', ArrowDown: 'brake', KeyA: 'left', ArrowLeft: 'left', KeyD: 'right', ArrowRight: 'right',
-  Space: 'handbrake', KeyE: 'up', KeyQ: 'down', KeyC: 'camera', KeyB: 'behind', Escape: 'pause', KeyP: 'pause', KeyR: 'reset', KeyM: 'mute', KeyH: 'hud',
+  Space: 'handbrake', KeyE: 'up', KeyQ: 'down', KeyC: 'camera', KeyB: 'behind', Escape: 'pause', KeyP: 'pause', KeyR: 'reset', KeyM: 'mute', KeyH: 'hud', KeyN: 'next', Tab: 'next',
 }
 
 /** Keyboard and gamepad driving input. Keys are ramped so that a tap gives a small correction. */
@@ -29,7 +29,7 @@ export class Input {
       if (this.active) e.preventDefault()
       this.source = 'keyboard'
       if (k === 'up') this.shift = 1; else if (k === 'down') this.shift = -1
-      else if (k === 'camera' || k === 'pause' || k === 'reset' || k === 'mute' || k === 'hud') this.onAction(k)
+      else if (k === 'camera' || k === 'pause' || k === 'reset' || k === 'mute' || k === 'hud' || k === 'next') this.onAction(k)
       else this.held.add(k)
     })
     window.addEventListener('keyup', e => { const k = KEYS[e.code]; if (k) this.held.delete(k) })

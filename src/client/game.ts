@@ -1,4 +1,6 @@
-import { clamp, lerp, smoothstep, wrapAngle } from '../shared/math.ts'
+import { clamp, lerp, wrapAngle } from '../shared/math.ts'
+import { Driver } from '../shared/driver.ts'
+import { bodyOf, RUNS as ROUTES, type Hit } from '../shared/session.ts'
 import { Road } from '../shared/road.ts'
 import { Terrain } from '../shared/terrain.ts'
 import { Traffic, KINDS } from '../shared/traffic.ts'
@@ -10,6 +12,8 @@ import { Ground, weather } from './ground.ts'
 import { HeroCar, PAINTS, poseOf, type Pose } from './heroCar.ts'
 import { Hud } from './hud.ts'
 import { Input } from './input.ts'
+import type { Lobby, Online } from './online.ts'
+import { Rivals } from './rivals.ts'
 import { RoadMesh } from './roadmesh.ts'
 import { Roadside } from './roadside.ts'
 import { Stage, type Quality, type SkyName } from './stage.ts'
@@ -20,7 +24,7 @@ import { Trees } from './trees.ts'
 export type Settings = { paint: keyof typeof PAINTS; sky: SkyName; traffic: number; quality: Quality; steering: number; automatic: boolean; volume: number }
 export type Run = 'sprint' | 'full' | 'free'
 export type Result = { finished: boolean; time: number; distance: number; top: number; hits: number; cause: string }
-const RUNS: Record<Run, [number, number]> = { sprint: [6900, 14900], full: [300, 33250], free: [300, 33250] }
+const RUNS: Record<Run, [number, number]> = { ...ROUTES, free: ROUTES.full }
 
 type Phase = 'menu' | 'countdown' | 'driving' | 'paused' | 'over'
 
@@ -40,6 +44,10 @@ export class Game {
   onOver: (r: Result) => void = () => {}
   onPause: (paused: boolean) => void = () => {}
   busy = true
+  online?: Online
+  /** Index of the player whose car is shown, or -1 for the own one. */
+  watching = -1
+  readonly rivals: Rivals
   private readonly assists = defaultAssists()
   private readonly effects: Effects
   private before: Pose
@@ -79,6 +87,7 @@ export class Game {
     this.stage = stage; this.terrain = terrain; this.road = terrain.road; this.parts = parts
     this.rig = new CameraRig(stage.camera, terrain)
     this.effects = new Effects(stage)
+    this.rivals = new Rivals(stage, terrain, this.spec)
     this.scale = stage.spec.scale
     this.v = createVehicle(this.spec, terrain, 9080, this.road.laneCentre(1))
     this.traffic = new Traffic(this.road, 7, stage.spec.traffic * settings.traffic)
@@ -91,8 +100,9 @@ export class Game {
       if (a === 'camera') { this.rig.next(); this.hud.notice(VIEW_NAMES[this.rig.view]) }
       if (a === 'mute') { this.audio.muted = !this.audio.muted; this.hud.notice(this.audio.muted ? 'Sound off' : 'Sound on') }
       if (a === 'reset') this.recover()
+      if (a === 'next') this.watchNext()
     }
-    document.addEventListener('visibilitychange', () => { if (document.hidden && this.phase === 'driving') this.pause() })
+    document.addEventListener('visibilitychange', () => { if (document.hidden && this.phase === 'driving' && !this.online) this.pause() })
     stage.drawing = true
     stage.engine.runRenderLoop(() => this.frame(Math.min(0.1, stage.engine.getDeltaTime() / 1000)))
   }
@@ -100,6 +110,7 @@ export class Game {
   apply(s: Settings) {
     this.assists.steering = s.steering; this.assists.automatic = s.automatic
     this.audio.volume = s.volume
+    this.parts.hero.setPaint(PAINTS[s.paint])
     this.traffic.density = this.stage.spec.traffic * s.traffic
   }
 
@@ -120,6 +131,8 @@ export class Game {
   toMenu() { this.phase = 'menu'; this.parts.hero.wear.repair(); this.input.active = false; this.rig.reset(); this.hud.count('') }
 
   pause() {
+    // An online race goes on; only the own controls rest while the menu is open.
+    if (this.online) { if (this.phase === 'driving') { this.input.active = !this.input.active; this.onPause(!this.input.active) } return }
     if (this.phase === 'driving') { this.phase = 'paused'; this.input.active = false; this.onPause(true) }
     else if (this.phase === 'paused') { this.phase = 'driving'; this.input.active = true; this.onPause(false) }
   }
@@ -127,6 +140,10 @@ export class Game {
   /** Puts the car back on the road, at rest, for five seconds on the clock. */
   private recover() {
     if (this.phase !== 'driving' || this.v.eliminated) return
+    if (this.online) {
+      if (speedOf(this.v) > 12) return this.hud.notice('Stop first')
+      this.online.send('recover'); return this.hud.notice('Back on the road, 5 seconds added')
+    }
     const { damage, heat, s } = this.v, lanes = Math.round(this.road.lanes(s))
     const free = this.road.laneCentre(lanes) - 0.3
     this.v = createVehicle(this.spec, this.terrain, clamp(s, 5, this.road.length - 5), free)
@@ -145,7 +162,7 @@ export class Game {
       this.effects.spark(impact.x, y, impact.z, this.v.vx, this.v.vz, delta * 7)
       this.dent(impact, delta)
     } else if (impact.kind === 'rail') this.effects.spark(impact.x, this.v.y + 0.15, impact.z, this.v.vx, this.v.vz, speedOf(this.v) * 0.15)
-    if (applyDamage(this.v.damage, impact, this.spec.mass) && !this.v.eliminated) {
+    if (!this.online && applyDamage(this.v.damage, impact, this.spec.mass) && !this.v.eliminated) {
       this.v.eliminated = true; this.overAt = this.time + 3.2
       this.hud.notice('Crash. The car is out.')
     }
@@ -160,7 +177,83 @@ export class Game {
     this.parts.hero.wear.hit(dx * cos - dz * sin, dx * sin + dz * cos, delta)
   }
 
+  /** Takes a seat at the start of an online race. */
+  startOnline(online: Online, lobby: Lobby) {
+    const [from, to] = RUNS[lobby.run]
+    this.online = online; this.run = lobby.run; this.from = this.started = from; this.to = to
+    this.v = createVehicle(this.spec, this.terrain, from, this.road.laneCentre(1)); this.traffic.cars.length = 0
+    this.before = this.now = poseOf(this.v, 0)
+    this.clock = 0; this.top = 0; this.hits = 0; this.overAt = 0; this.carry = 0; this.watching = -1; online.finished = false; this.finishers = []
+    this.rig.view = 'chase'; this.rig.reset(); this.parts.hero.wear.repair()
+    this.phase = 'countdown'; this.count = 3.6; this.input.active = true
+    online.onHits = hits => this.feel(hits)
+    void this.rivals.set(lobby.players.map((p, index) => ({ index, name: p.name, paint: p.paint })).filter(p => p.index !== online.index))
+  }
+
+  endOnline() { this.online = undefined; this.watching = -1; this.rivals.clear() }
+
+  /** Contacts reported by the server. The own car's rail contacts were already felt here. */
+  private feel(hits: Hit[]) {
+    for (const [index, x, z, delta, rail] of hits) {
+      const own = index === this.online?.index
+      if (own && rail) continue
+      const p = own ? this.now : this.rivals.pose(index), hero = own ? this.parts.hero : this.rivals.hero(index)
+      if (!p || !hero) continue
+      const sin = Math.sin(p.yaw), cos = Math.cos(p.yaw)
+      this.effects.spark(p.x + cos * x + sin * z, p.y + 0.1, p.z - sin * x + cos * z, sin * p.speed, cos * p.speed, delta * 7)
+      if (delta > 1) hero.wear.hit(x, z, delta)
+      if (own) { this.hits++; this.audio.impact(delta / 9); this.input.rumble(delta / 8); this.rig.kick(delta / 5) }
+    }
+  }
+
+  /** Follows the next player who is still on the road. */
+  watchNext() {
+    if (!this.online || !this.spectating) return
+    const { others } = this.online, list = [...others.values()].filter(o => !o.left).sort((a, b) => +a.out + +a.finished - +b.out - +b.finished || b.s - a.s)
+    if (!list.length) return
+    const next = list[(list.findIndex(o => o.index === this.watching) + 1) % list.length]
+    this.watching = next.index; this.online.send('watch', next.index); this.rig.reset()
+    this.hud.notice(`Riding with ${this.online.lobby?.players[next.index]?.name ?? 'another driver'}`)
+  }
+  /** True once the own race is over and others can be watched. */
+  get spectating() { return !!this.online && (this.v.eliminated || this.online.finished) }
+
+  private tickOnline(online: Online) {
+    this.before = this.now
+    const was = online.phase
+    let v = this.v = online.receive(this.v, this.traffic, this.assists)
+    if (online.phase === 0) {
+      this.input.poll(TICK, 0)
+      const left = Math.ceil(-online.time), before = Math.ceil(this.count)
+      this.count = -online.time
+      if (left !== before && left > 0 && left <= 3) this.audio.beep(false)
+      this.hud.count(left > 3 ? '' : String(Math.max(1, left)))
+      online.error.x = online.error.z = online.error.yaw = 0
+      this.driver.lane = Math.round((v.d - this.road.laneCentre(0)) / (this.road.laneCentre(1) - this.road.laneCentre(0)))
+      this.now = this.before = poseOf(v, 0)
+      return
+    }
+    if (was === 0 && this.phase === 'countdown') { this.phase = 'driving'; this.audio.beep(true); this.hud.count('Go'); window.setTimeout(() => this.hud.count(''), 900) }
+    if (online.phase === 1) {
+      const pressed = this.input.poll(TICK, speedOf(v))
+      const controls = this.autopilot ? this.drive() : this.input.active ? pressed : idleControls()
+      const rail = online.predict(v, controls, this.assists)
+      if (rail) this.hit(rail)
+      if (!online.finished && !v.eliminated && v.s >= this.to) { online.finished = true; this.overAt = this.time + 2.5; this.hud.notice('Finished') }
+      if (v.eliminated && !this.overAt) { this.overAt = this.time + 3.2; this.hud.notice('Crash. The car is out.') }
+      if (this.overAt && this.time > this.overAt && this.watching < 0) this.watchNext()
+      if (!online.finished && !v.eliminated) this.clock = Math.max(0, online.time + online.penalty)
+      this.effects.update(v, this.spec, TICK)
+      this.top = Math.max(this.top, speedOf(v))
+    }
+    v = this.v
+    const p = poseOf(v, forwardSpeed(v)), e = online.error
+    p.x += e.x; p.z += e.z; p.yaw += e.yaw
+    this.now = p
+  }
+
   private tick() {
+    if (this.online && this.phase !== 'menu') return this.tickOnline(this.online)
     const v = this.v
     this.before = this.now
     let controls: Controls = this.phase === 'driving' ? this.input.poll(TICK, speedOf(v)) : idleControls()
@@ -170,7 +263,7 @@ export class Game {
       const left = Math.ceil(this.count)
       if (left !== was && left <= 3) this.audio.beep(left <= 0)
       this.hud.count(left > 3 ? '' : left > 0 ? String(left) : 'Go')
-      controls.brake = 1
+      controls.handbrake = true
       if (this.count <= 0) { this.phase = 'driving'; window.setTimeout(() => this.hud.count(''), 900) }
     }
     if (this.phase === 'driving' && this.autopilot) controls = this.drive()
@@ -181,7 +274,7 @@ export class Game {
     if (rail) this.hit(rail)
     const speed = v.vx * this.road.frame(v.s).tx + v.vz * this.road.frame(v.s).tz
     this.traffic.step(TICK, [{ s: v.s, d: v.d, v: speed, length: this.spec.length, width: this.spec.width }], [v.s])
-    const body = { x: v.x, z: v.z, yaw: v.yaw, vx: v.vx, vz: v.vz, yawRate: v.yawRate, mass: this.spec.mass, length: this.spec.length, width: this.spec.width }
+    const body = bodyOf(v, this.spec)
     this.traffic.collide(body, v.s, impact => this.hit(impact))
     v.x = body.x; v.z = body.z; v.vx = body.vx; v.vz = body.vz; v.yawRate = body.yawRate
     this.effects.update(v, this.spec, TICK)
@@ -200,32 +293,10 @@ export class Game {
     this.onOver({ finished, time: this.clock, distance: Math.max(0, this.v.s - this.started), top: this.top, hits: this.hits, cause })
   }
 
-  /** Simple driver used behind the menu and in automated tests: keeps a lane and slows for traffic. */
-  private lane = 1
-  private drive(): Controls {
-    const v = this.v, speed = Math.max(0, forwardSpeed(v)), lanes = Math.round(this.road.lanes(v.s + 60))
-    const goal = this.phase === 'menu' ? 41 : 78
-    let best = -1e9, chosen = this.lane, target = goal
-    for (let lane = 0; lane < lanes; lane++) {
-      let gap = 400, pace = goal, blocked = false
-      for (const c of this.traffic.cars) {
-        if (c.dir < 0) continue
-        const ds = c.s - v.s, near = Math.abs(c.d - this.road.laneCentre(lane)) < 2.7, room = (KINDS[c.kind].length + this.spec.length) / 2
-        if (!near) continue
-        if (ds > 0 && ds - room < gap) { gap = ds - room; pace = c.v }
-        if (Math.abs(ds) < room + 5 + Math.max(0, c.v - speed) * 2 && lane !== this.lane) blocked = true
-      }
-      const allowed = Math.min(goal, Math.sqrt(Math.max(0, pace * pace + 2 * 4.2 * Math.max(0, gap - 9 - pace * 0.45))))
-      const score = blocked ? -1e8 : allowed - Math.abs(lane - this.lane) * 5 - lane * 0.4
-      if (score > best) { best = score; chosen = lane; target = allowed }
-    }
-    if (Math.abs(v.d - this.road.laneCentre(this.lane)) < 1 || this.lane >= lanes) this.lane = Math.min(lanes - 1, chosen)
-    const look = 9 + speed * 0.62, f = this.road.frame(v.s + look), d = this.road.laneCentre(this.lane)
-    const angle = wrapAngle(Math.atan2(f.x + f.tz * d - v.x, f.z - f.tx * d - v.z) - v.yaw)
-    const bend = Math.atan(2 * this.spec.wheelbase * Math.sin(angle) / look) * (1 + speed * speed / 900)
-    const limit = Math.min(this.spec.steer, Math.atan(this.spec.wheelbase * this.spec.grip * 10 / Math.max(1, speed * speed)) + 0.045)
-    const error = target - speed
-    return { throttle: clamp(error * 0.25 + 0.25, 0, 1), brake: clamp(-error * 0.13 - 0.12, 0, 1), steer: clamp(bend / limit, -1, 1), handbrake: false, shift: 0 }
+  private readonly driver = new Driver()
+  private drive() {
+    const others = [...this.online?.others.values() ?? []].map(o => ({ s: o.s, d: o.d, v: o.speed, length: this.spec.length, width: this.spec.width }))
+    return this.driver.control(this.v, this.spec, this.road, this.traffic, this.phase === 'menu' ? 41 : 78, others)
   }
 
   private blend(t: number): Pose {
@@ -239,29 +310,50 @@ export class Game {
   }
 
   private frame(dt: number) {
-    const { stage, parts } = this, live = this.phase !== 'paused' && this.phase !== 'over'
+    const { stage, parts } = this, live = this.phase !== 'paused' && (this.phase !== 'over' || !!this.online)
     this.time += dt
     if (live && !this.held) {
       this.carry = Math.min(this.carry + dt, 0.1)
       while (this.carry >= TICK) { this.tick(); this.carry -= TICK }
     }
-    const t = this.held ? 1 : this.carry / TICK, p = this.blend(t)
-    stage.recentre(p.x, p.z)
-    parts.hero.update(p, performance.now())
+    const t = this.held ? 1 : this.carry / TICK, own = this.blend(t)
     const inside = this.rig.view === 'cockpit' || this.rig.view === 'passenger'
-    parts.hero.setInside(inside && this.phase !== 'menu')
+    if (this.online) this.rivals.update(this.online, dt, t - 1, this.watching, inside, this.eye, performance.now())
+    // Everything below follows the car that is shown: the own one, or another player's.
+    const watched = this.watching >= 0 ? this.rivals.pose(this.watching) : undefined, p = watched ?? own
+    stage.recentre(p.x, p.z)
+    parts.hero.update(own, performance.now())
+    parts.hero.setInside(inside && !watched && this.phase !== 'menu')
     Object.assign(this.rig, { lookX: this.input.look.x + this.debugLook, lookY: this.input.look.y, behind: this.input.look.behind })
     const eye = this.phase === 'menu' && !this.debugView ? this.rig.orbit(p, this.spec.cg, stage.origin, this.time) : this.rig.update(p, this.spec.cg, stage.origin, dt, this.time)
     parts.view.update(this.traffic, eye, [{ x: p.x, y: p.y - this.spec.cg, z: p.z, yaw: p.yaw, length: this.spec.length, width: this.spec.width }], live ? (t - 1) * TICK : 0, this.time, live ? dt : 0)
+    this.eye = { x: eye.x, z: eye.z }
+    const at = watched ? this.online!.others.get(this.watching)!.s : this.v.s
     // Build at most a little scenery per frame; more while nothing has been shown yet.
     const n = this.busy ? 6 : 1
-    const a = parts.roadMesh.update(this.v.s, n), b = parts.tiles.update(eye.x, eye.z, n * 2), c = parts.side.update(this.v.s, n), d = parts.trees.update(eye.x, eye.z, this.rig.heading, n * 2)
+    const a = parts.roadMesh.update(at, n), b = parts.tiles.update(eye.x, eye.z, n * 2), c = parts.side.update(at, n), d = parts.trees.update(eye.x, eye.z, this.rig.heading, n * 2)
     this.busy = a || b || c || d
-    if (this.phase !== 'menu') this.hud.update(this.v, this.spec, this.road, p.speed, this.clock, this.started, this.to, this.run !== 'free')
+    if (this.phase !== 'menu') this.hud.update(this.v, this.spec, this.road, { speed: p.speed, rpm: p.rpm, gear: p.gear, s: at }, this.clock, this.started, this.to, this.run !== 'free')
+    if (this.online && this.phase !== 'menu') this.rank(this.online)
     this.sound(p, inside, live)
     stage.scene.render()
     this.adapt(dt)
   }
+
+  private rank(online: Online) {
+    const seats = online.lobby?.players
+    if (!seats) return
+    const rows = seats.map((p, i) => {
+      const o = online.others.get(i), me = i === online.index
+      const s = me ? this.v.s : o?.s ?? p.s, out = me ? this.v.eliminated : o?.out ?? p.out, done = me ? online.finished : o?.finished ?? p.finish > 0
+      if (done && !this.finishers.includes(i)) this.finishers.push(i)
+      return { i, name: p.name, me, s, out, done, left: p.left || o?.left }
+    }).sort((a, b) => a.done || b.done ? (a.done ? this.finishers.indexOf(a.i) : 99) - (b.done ? this.finishers.indexOf(b.i) : 99) : b.s - a.s)
+    this.hud.standings(rows.map(r => ({ name: r.name, me: r.me, note: r.done ? 'Finished' : r.left ? 'Left' : r.out ? 'Out' : r === rows[0] ? '' : `+${Math.round(Math.max(0, Math.min(rows[0].s, this.to) - r.s))} m` })))
+  }
+  private finishers: number[] = []
+
+  private eye = { x: 0, z: 0 }
 
   private sound(p: Pose, inside: boolean, live: boolean) {
     const v = this.v
@@ -281,8 +373,9 @@ export class Game {
     else if (this.slow < 1 / 58.5 && this.scale < spec.scale && this.time - this.raised > 12) { this.raised = this.time; this.scale = Math.min(spec.scale, this.scale + 0.05); this.stage.resize(this.scale); this.slow = 1 / 60 }
   }
   private raised = 0
+  /** Stops the simulation while drawing goes on: during loading, and in tests. */
+  held = true
   /** Test hooks. */
-  held = false
   fixedScale = false
   debugLook = 0
   debugView?: View
@@ -290,8 +383,7 @@ export class Game {
     const v = this.v = createVehicle(this.spec, this.terrain, s, this.road.laneCentre(lane)), f = this.road.frame(s)
     v.vx = f.tx * speed; v.vz = f.tz * speed; v.damage = noDamage()
     for (const w of v.wheels) w.omega = speed / this.spec.radius
-    this.lane = lane; this.traffic.cars.length = 0; this.traffic.populate(s, 30)
+    this.driver.lane = lane; this.traffic.cars.length = 0; this.traffic.populate(s, 30)
     this.before = this.now = poseOf(v, speed); this.busy = true; this.rig.reset()
   }
 }
-void smoothstep

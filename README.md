@@ -2,7 +2,7 @@
 
 A browser racing game on the German Autobahn. The first route is the northbound A9 from München to Nürnberg: 33.3 km of road built from OpenStreetMap, elevation and land-cover data, compressed from 148.6 km.
 
-The new game (`index.html`) is single-player so far. The earlier version (`prototype.html`) still has solo practice and online lobbies for up to eight drivers.
+Drive alone, or race up to eight friends over an invite link. The earlier version of the game is still at `/prototype.html`.
 
 ## Run
 
@@ -24,6 +24,7 @@ Open http://localhost:3000. Set `PORT` and `HOST` to change the address. `npm ru
 | Q, E | Shift down, up (manual gears) |
 | C, B | Change camera, look back |
 | R | Back on the road, 5 seconds added |
+| N | Watch the next driver after a crash or finish |
 | P or Esc | Pause |
 | M | Sound on or off |
 

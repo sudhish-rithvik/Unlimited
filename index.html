@@ -23,6 +23,7 @@
       <button class="go" data-run="sprint"><b>Sprint</b><span>8 km through the Holledau hills</span></button>
       <button class="go" data-run="full"><b>Full route</b><span>33.3 km, München to Nürnberg</span></button>
       <button class="go" data-run="free"><b>Free drive</b><span>No clock, no finish</span></button>
+      <button class="go wide" id="friends"><b>Race with friends</b><span>Up to eight players, by invite link</span></button>
     </section>
     <section class="settings">
       <label>Paint<select id="set-paint"></select></label>
@@ -33,11 +34,26 @@
       <label>Gears<select id="set-gears"><option value="auto">Automatic</option><option value="manual">Manual (Q, E)</option></select></label>
       <label>Volume<input id="set-volume" type="range" min="0" max="1" step="0.05"></label>
     </section>
-    <footer><p><kbd>W</kbd><kbd>S</kbd> throttle, brake <kbd>A</kbd><kbd>D</kbd> steer <kbd>Space</kbd> handbrake <kbd>C</kbd> camera <kbd>B</kbd> look back <kbd>R</kbd> back on road <kbd>P</kbd> pause. Gamepads work too.</p>
-      <p><a href="/prototype.html">Earlier version with online lobbies</a> <span id="credits"></span></p></footer>
+    <footer><p><kbd>W</kbd><kbd>S</kbd> throttle, brake <kbd>A</kbd><kbd>D</kbd> steer <kbd>Space</kbd> handbrake <kbd>C</kbd> camera <kbd>B</kbd> look back <kbd>R</kbd> back on road <kbd>N</kbd> next driver to watch <kbd>P</kbd> pause. Gamepads work too.</p>
+      <p><a href="/prototype.html">Earlier version</a> <span id="credits"></span></p></footer>
   </main>
 
+  <div id="lobby" class="screen sheet" hidden><form id="lobby-form">
+    <h2>Race with friends</h2>
+    <label class="field">Your name<input id="my-name" maxlength="18" autocomplete="nickname"></label>
+    <div id="lobby-open" hidden>
+      <ul id="seats"></ul>
+      <div class="invite"><input id="invite" readonly aria-label="Invite link"><button type="button" id="copy" class="plain">Copy invite</button></div>
+      <div class="pair"><label class="field">Route<select id="lobby-run"><option value="sprint">Sprint, 8 km</option><option value="full">Full route, 33.3 km</option></select></label>
+      <label class="field">Traffic<select id="lobby-traffic"><option value="0.5">Light</option><option value="1">Normal</option><option value="1.5">Heavy</option></select></label></div>
+    </div>
+    <p id="lobby-text" role="status"></p>
+    <div class="row"><button id="lobby-main" type="submit"></button><button id="lobby-leave" type="button" class="plain">Leave</button></div>
+  </form></div>
+
+  <div id="tags" aria-hidden="true"></div>
   <div id="hud" hidden>
+    <ol id="standings" hidden></ol>
     <div class="top"><div class="clock"><b id="time">0:00.0</b><span id="remaining"></span></div><div class="track"><i id="progress"></i></div><div class="next" id="next"></div></div>
     <div id="notice" class="notice" role="status"></div>
     <div id="count" class="count" aria-live="assertive"></div>

@@ -1,5 +1,12 @@
 # Changelog
 
+## Online races, 30 December 2026
+
+- Race up to eight friends over an invite link. The server runs the physics, and your own car still reacts at once.
+- After a crash or finish, ride along with another driver.
+- With steering help, the car no longer pulls to one side when it launches.
+- Paint changes without reloading the page.
+
 ## Visible damage, 30 December 2026
 
 - Panels bend and scratch where they are hit, the windscreen cracks, lamps break, and a damaged engine smokes.

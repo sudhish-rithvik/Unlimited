@@ -90,6 +90,12 @@ export class Traffic {
     for (const car of this.cars) if (car.loose) this.slide(car, dt); else this.move(car, dt)
   }
 
+  /** Carries a vehicle on for a moment without any decisions. Browsers use it between messages from the server. */
+  coast(car: TrafficCar, dt: number) {
+    if (car.loose) this.slide(car, dt)
+    else { car.s = clamp(car.s + car.v * car.dir * dt, 0, this.road.length); car.drift += dt }
+  }
+
   /** Nearest vehicle ahead and behind in the strip between two offsets. */
   private neighbours(car: TrafficCar, row: TrafficCar[], index: number, players: Obstacle[], d: number, half: number) {
     let ahead = Infinity, aheadV = 0, behind = Infinity, behindV = 0
