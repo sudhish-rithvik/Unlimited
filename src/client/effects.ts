@@ -15,6 +15,7 @@ const MARKS = 900
 export class Effects {
   private readonly smoke: ParticleSystem
   private readonly sparks: ParticleSystem
+  private readonly fumes: ParticleSystem
   private readonly marks: Mesh
   private readonly pos = new Float32Array(MARKS * 12)
   private readonly dark = new Float32Array(MARKS * 4)
@@ -37,6 +38,10 @@ export class Effects {
     s.minLifeTime = 0.5; s.maxLifeTime = 1.5; s.minInitialRotation = 0; s.maxInitialRotation = 6; s.minAngularSpeed = -1; s.maxAngularSpeed = 1
     s.addSizeGradient(0, 0.4, 0.7); s.addSizeGradient(1, 2.6, 4)
     s.gravity = new Vector3(0, 0.6, 0); s.preventAutoStart = true; s.start()
+    const f = this.fumes = new ParticleSystem('fumes', 260, stage.scene)
+    f.particleTexture = puff; f.emitter = Vector3.Zero(); f.blendMode = ParticleSystem.BLENDMODE_STANDARD; f.emitRate = 0; f.updateSpeed = 1 / 60
+    f.minLifeTime = 0.6; f.maxLifeTime = 1.6; f.minInitialRotation = 0; f.maxInitialRotation = 6; f.addSizeGradient(0, 0.25, 0.45); f.addSizeGradient(1, 1.8, 3)
+    f.gravity = new Vector3(0, 1.2, 0); f.preventAutoStart = true; f.start()
     const spark = new DynamicTexture('spark', 32, stage.scene, true), h = spark.getContext() as unknown as CanvasRenderingContext2D
     const q = h.createRadialGradient(16, 16, 0, 16, 16, 15); q.addColorStop(0, '#fff'); q.addColorStop(0.35, 'rgba(255,190,90,.9)'); q.addColorStop(1, 'rgba(255,90,0,0)'); h.fillStyle = q; h.fillRect(0, 0, 32, 32); spark.hasAlpha = true; spark.update()
     const p = this.sparks = new ParticleSystem('sparks', 400, stage.scene)
@@ -57,7 +62,7 @@ export class Effects {
 
   update(v: VehicleState, spec: CarSpec, dt: number) {
     const { origin } = this.stage
-    if (origin.x !== this.origin.x || origin.z !== this.origin.z) { this.smoke.reset(); this.sparks.reset(); this.origin = { ...origin } }
+    if (origin.x !== this.origin.x || origin.z !== this.origin.z) { this.smoke.reset(); this.sparks.reset(); this.fumes.reset(); this.origin = { ...origin } }
     if (!this.anchor || Math.hypot(v.x - this.anchor.x, v.z - this.anchor.z) > 3000) {
       this.anchor = { x: Math.round(v.x), z: Math.round(v.z) }
       this.dark.fill(0); this.pos.fill(0); this.marks.updateVerticesData('a_dark', this.dark); this.last.fill(undefined)
@@ -85,6 +90,15 @@ export class Effects {
         s.manualEmitCount = Math.max(0, s.manualEmitCount) + 1
       }
     })
+    // Steam from a broken radiator, darker smoke once the engine itself is hurt.
+    const hurt = Math.max(v.damage.cooling - 0.25, v.damage.engine - 0.2)
+    if (hurt > 0 && Math.random() < dt * 60 * Math.min(0.9, hurt * 1.3)) {
+      const f = this.fumes, dark = 0.75 - Math.min(0.65, v.damage.engine * 0.8), k = spec.length * 0.36
+      ;(f.emitter as Vector3).set(v.x + sin * k - origin.x, v.y + 0.35, v.z + cos * k - origin.z)
+      f.color1 = new Color4(dark, dark, dark, 1); f.color2 = new Color4(dark * 0.8, dark * 0.8, dark * 0.8, 0.7); f.colorDead = new Color4(dark, dark, dark, 0)
+      f.direction1 = new Vector3(v.vx * 0.72 - 0.4, 0.8, v.vz * 0.72 - 0.4); f.direction2 = new Vector3(v.vx * 0.86 + 0.4, 1.8, v.vz * 0.86 + 0.4); f.minEmitPower = 0.9; f.maxEmitPower = 1.05
+      f.manualEmitCount = Math.max(0, f.manualEmitCount) + 2
+    }
     if (changed) { this.marks.updateVerticesData('position', this.pos); this.marks.updateVerticesData('a_dark', this.dark) }
   }
 

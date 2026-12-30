@@ -1,7 +1,7 @@
 import { expect, test, type Page } from '@playwright/test'
 
 /* The page exposes the running game as window.__game for these checks. */
-type Hook = { phase: string; autopilot: boolean; hits: number; clock: number; v: { s: number; d: number; vx: number; vz: number; eliminated: boolean; damage: { front: number } }; stage: { gpu: string }; place(s: number, lane: number, speed?: number): void; start(run: string, at?: number): void; traffic: { cars: { s: number; d: number; v: number; desired: number; dir: number; lane: number; kind: string }[] } }
+type Hook = { phase: string; autopilot: boolean; hits: number; clock: number; v: { s: number; d: number; vx: number; vz: number; eliminated: boolean; damage: { front: number } }; stage: { gpu: string }; parts: { hero: { wear: { parts: { harm: Float32Array }[] } } }; place(s: number, lane: number, speed?: number): void; start(run: string, at?: number): void; traffic: { cars: { s: number; d: number; v: number; desired: number; dir: number; lane: number; kind: string }[] } }
 declare global { interface Window { __game: Hook } }
 
 async function open(page: Page, query = '') {
@@ -61,6 +61,11 @@ test('a fast crash into a lorry ends the run', async ({ page }) => {
   await expect.poll(() => page.evaluate(() => window.__game.v.eliminated), { timeout: 8_000 }).toBe(true)
   await expect(page.getByRole('heading', { name: 'Out of the race' })).toBeVisible({ timeout: 10_000 })
   expect(await page.evaluate(() => window.__game.v.damage.front)).toBeGreaterThan(0.5)
+  // The body is bent, and a new run starts with a whole car.
+  const bent = () => page.evaluate(() => window.__game.parts.hero.wear.parts.reduce((n, p) => n + p.harm.filter(h => h > 0.3).length, 0))
+  expect(await bent()).toBeGreaterThan(500)
+  await page.getByRole('button', { name: 'Drive again' }).click()
+  expect(await bent()).toBe(0)
   expect(problems).toEqual([])
 })
 

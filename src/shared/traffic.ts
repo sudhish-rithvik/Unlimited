@@ -18,6 +18,8 @@ export const PAINT = ['#d9dadb', '#0d0f12', '#777c82', '#a9adb1', '#1c2c4a', '#6
 export const CURTAIN = ['#16467c', '#1f5c43', '#9c1f1f', '#c9ccce', '#28343f', '#b0671b']
 
 export type TrafficCar = {
+  /** Damage to the front, rear, left and right, 0 to 1. Missing while unhurt. */
+  harm?: [number, number, number, number]
   id: number; kind: Kind; dir: 1 | -1; lane: number; paint: number
   /** Distance along the road axis, signed offset from it, and speed along the direction of travel. */
   s: number; d: number; v: number; accel: number; desired: number
@@ -209,14 +211,27 @@ export class Traffic {
       if (!impact) continue
       // Light contact nudges the other driver; anything harder sends the vehicle sliding.
       if (impact.force / other.mass > 0.5 || car.loose) car.loose = { ...other, rest: 0 }
+      this.mark(car, other, impact)
       onHit(impact, car)
     }
     // Loose vehicles can hit others.
     for (const car of this.cars) if (car.loose && Math.hypot(car.loose.vx, car.loose.vz) > 1) for (const o of this.cars) {
       if (o === car || Math.abs(o.s - car.s) > 18) continue
       const other = { ...this.body(o) }
-      if (collideBodies(car.loose, other)) o.loose = { ...other, rest: o.loose?.rest ?? 0 }
+      const impact = collideBodies(car.loose, other)
+      if (!impact) continue
+      o.loose = { ...other, rest: o.loose?.rest ?? 0 }
+      this.mark(o, other, impact); this.mark(car, car.loose, impact)
     }
+  }
+
+  /** Remembers which side was hit and how hard: front, rear, left, right. */
+  private mark(car: TrafficCar, b: Body, impact: Impact) {
+    const spec = KINDS[car.kind], dx = impact.x - b.x, dz = impact.z - b.z, sin = Math.sin(b.yaw), cos = Math.cos(b.yaw)
+    const x = (dx * cos - dz * sin) / spec.width, z = (dx * sin + dz * cos) / spec.length
+    const side = Math.abs(z) > Math.abs(x) ? z > 0 ? 0 : 1 : x < 0 ? 2 : 3
+    car.harm ??= [0, 0, 0, 0]
+    car.harm[side] = Math.min(1, car.harm[side] + impact.closing / 22)
   }
 
   private stream(focus: number[]) {

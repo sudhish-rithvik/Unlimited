@@ -12,7 +12,7 @@ const WGSL = { float: 'f32', vec2: 'vec2f', vec3: 'vec3f', vec4: 'vec4f' }
  * Surface code is written once in a small GLSL subset and turned into WGSL for WebGPU, so no shader
  * translator has to be downloaded at run time. Names carry their role: `u_` uniform, `v_` varying,
  * `a_` attribute, `g_` value shared between functions, `t_` texture read with TEX(name, uv).
- * Not supported: conditional expressions, writes to swizzles, and changing a function's parameters.
+ * Names must not start with `gl_`, which GLSL reserves. Not supported: conditional expressions, writes to swizzles, and changing a function's parameters.
  */
 export type SurfaceCode = {
   attributes?: Record<string, Type>
@@ -20,6 +20,8 @@ export type SurfaceCode = {
   varyings?: Record<string, Type>
   globals?: Record<string, Type>
   textures?: string[]
+  /** Keep the material's own metal and roughness, and mix in `g_metal` and `g_rough` by `g_worn`. */
+  keep?: boolean
   functions?: string
   /** Changes `positionUpdated` before the world transform. */
   position?: string
@@ -96,14 +98,14 @@ export class Surface extends MaterialPluginBase {
       CUSTOM_VERTEX_UPDATE_WORLDPOS: tr(c.world) + '\n',
       CUSTOM_VERTEX_MAIN_END: tr(c.vertexEnd),
     }
-    const globals: [string, Type][] = c.surface ? [['g_rough', 'float'], ['g_metal', 'float'], ['g_ao', 'float'], ...entries(c.globals)] : entries(c.globals)
+    const globals: [string, Type][] = c.surface ? [['g_rough', 'float'], ['g_metal', 'float'], ['g_ao', 'float'], ...(c.keep ? [['g_worn', 'float'] as [string, Type]] : []), ...entries(c.globals)] : entries(c.globals)
     return {
       CUSTOM_FRAGMENT_DEFINITIONS: varyings + '\n'
         + (c.textures ?? []).map(n => wgsl ? `var ${n}Sampler: sampler;\nvar ${n}: texture_2d<f32>;` : `uniform sampler2D ${n};`).join('\n') + '\n'
         + globals.map(([n, t]) => wgsl ? `var<private> ${n}: ${WGSL[t]};` : `${t} ${n};`).join('\n') + '\n' + tr(c.functions),
       ...c.surface ? {
-        CUSTOM_FRAGMENT_BEFORE_LIGHTS: `g_rough = 1.0; g_metal = 0.0; g_ao = 1.0;\n${tr(c.surface)}`,
-        CUSTOM_FRAGMENT_UPDATE_METALLICROUGHNESS: 'metallicRoughness.r = g_metal; metallicRoughness.g = g_rough;',
+        CUSTOM_FRAGMENT_BEFORE_LIGHTS: `g_rough = 1.0; g_metal = 0.0; g_ao = 1.0;${c.keep ? ' g_worn = 0.0;' : ''}\n${tr(c.surface)}`,
+        CUSTOM_FRAGMENT_UPDATE_METALLICROUGHNESS: c.keep ? 'metallicRoughness.r = mix(metallicRoughness.r, g_metal, g_worn); metallicRoughness.g = mix(metallicRoughness.g, g_rough, g_worn);' : 'metallicRoughness.r = g_metal; metallicRoughness.g = g_rough;',
         CUSTOM_FRAGMENT_BEFORE_FINALCOLORCOMPOSITION: 'finalIrradiance = finalIrradiance * g_ao; finalRadianceScaled = finalRadianceScaled * g_ao;',
       } : {},
       ...c.final ? { CUSTOM_FRAGMENT_BEFORE_FRAGCOLOR: tr(c.final) } : {},

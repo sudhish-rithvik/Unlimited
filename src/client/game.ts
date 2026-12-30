@@ -112,12 +112,12 @@ export class Game {
     this.traffic.populate(this.from, 110)
     this.before = this.now = poseOf(this.v, 0)
     this.clock = 0; this.top = 0; this.hits = 0; this.overAt = 0; this.started = this.from; this.carry = 0
-    this.rig.view = 'chase'; this.rig.reset()
+    this.rig.view = 'chase'; this.rig.reset(); this.parts.hero.wear.repair()
     this.phase = 'countdown'; this.count = run === 'free' ? 0.01 : 3.6
     this.input.active = true
   }
 
-  toMenu() { this.phase = 'menu'; this.input.active = false; this.rig.reset(); this.hud.count('') }
+  toMenu() { this.phase = 'menu'; this.parts.hero.wear.repair(); this.input.active = false; this.rig.reset(); this.hud.count('') }
 
   pause() {
     if (this.phase === 'driving') { this.phase = 'paused'; this.input.active = false; this.onPause(true) }
@@ -136,17 +136,28 @@ export class Game {
   }
 
   private hit(impact: Impact) {
+    if (this.phase === 'menu') return
     const delta = impact.force / this.spec.mass
     if (delta > 0.4) {
       this.hits++
       this.audio.impact(delta / 9); this.input.rumble(delta / 8); this.rig.kick(delta / 5)
       const y = this.v.y + 0.1
       this.effects.spark(impact.x, y, impact.z, this.v.vx, this.v.vz, delta * 7)
+      this.dent(impact, delta)
     } else if (impact.kind === 'rail') this.effects.spark(impact.x, this.v.y + 0.15, impact.z, this.v.vx, this.v.vz, speedOf(this.v) * 0.15)
     if (applyDamage(this.v.damage, impact, this.spec.mass) && !this.v.eliminated) {
       this.v.eliminated = true; this.overAt = this.time + 3.2
       this.hud.notice('Crash. The car is out.')
     }
+  }
+
+  private dentAt = 0
+  /** Marks the body. Scraping along a rail makes many small contacts, so light ones are thinned out. */
+  private dent(impact: Impact, delta: number) {
+    if (delta < 2 && this.time - this.dentAt < 0.15) return
+    this.dentAt = this.time
+    const { v } = this, dx = impact.x - v.x, dz = impact.z - v.z, sin = Math.sin(v.yaw), cos = Math.cos(v.yaw)
+    this.parts.hero.wear.hit(dx * cos - dz * sin, dx * sin + dz * cos, delta)
   }
 
   private tick() {

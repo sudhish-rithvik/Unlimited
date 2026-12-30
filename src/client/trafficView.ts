@@ -5,14 +5,22 @@ import type { PBRMaterial } from '@babylonjs/core/Materials/PBR/pbrMaterial'
 import { CreateGround } from '@babylonjs/core/Meshes/Builders/groundBuilder'
 import { Road, type Frame } from '../shared/road.ts'
 import { CURTAIN, KINDS, PAINT, type Kind, type Traffic, type TrafficCar } from '../shared/traffic.ts'
-import { Surface, type SurfaceCode } from './shader.ts'
+import { NOISE, Surface, type SurfaceCode } from './shader.ts'
 import type { Stage } from './stage.ts'
 
 const BODY: SurfaceCode = {
-  attributes: { a_tint: 'vec4', a_lamps: 'vec4', a_map: 'vec2' },
-  varyings: { v_tint: 'vec4', v_lamps: 'vec4', v_map: 'vec3' },
+  attributes: { a_tint: 'vec4', a_lamps: 'vec4', a_map: 'vec2', a_hurt: 'vec4' },
+  uniforms: { u_half: 'vec4' },
+  varyings: { v_tint: 'vec4', v_lamps: 'vec4', v_map: 'vec3', v_hurt: 'float' },
+  functions: NOISE,
+  position: `
+vec4 bo_d = vec4(u_half.y - positionUpdated.z, u_half.y + positionUpdated.z, u_half.x + positionUpdated.x, u_half.x - positionUpdated.x);
+vec4 bo_f = a_hurt * (1.0 - smoothstep(vec4(0.0), vec4(1.1, 1.1, 0.5, 0.5), bo_d)) * (1.0 - smoothstep(1.2, 2.4, positionUpdated.y));
+float bo_w = 0.75 + 0.45 * sin(positionUpdated.x * 9.0 + positionUpdated.y * 7.0) * sin(positionUpdated.z * 11.0 - positionUpdated.y * 5.0);
+positionUpdated = positionUpdated + vec3((bo_f.z - bo_f.w) * 0.2, 0.0, (bo_f.y - bo_f.x) * 0.5) * bo_w;
+`,
   textures: ['t_bodyC', 't_bodyM'],
-  world: 'v_tint = a_tint; v_lamps = a_lamps; v_map = vec3(a_map, positionUpdated.x);\n',
+  world: 'v_tint = a_tint; v_lamps = a_lamps; v_map = vec3(a_map, positionUpdated.x); v_hurt = clamp(bo_f.x + bo_f.y + bo_f.z + bo_f.w, 0.0, 1.0);\n',
   surface: `
 vec4 bo_c = TEX(t_bodyC, v_map.xy);
 vec4 bo_m = TEX(t_bodyM, v_map.xy);
@@ -25,7 +33,14 @@ float bo_both = min(bo_m.r, bo_m.g);
 float bo_head = max(bo_m.r - bo_both, 0.0);
 float bo_tail = max(bo_m.g - bo_both, 0.0);
 float bo_turn = mix(v_lamps.z, v_lamps.w, step(0.0, v_map.z));
+float bo_n = vnoise(v_map.xy * 260.0) * 0.7 + vnoise(v_map.xy * 900.0) * 0.3;
+float bo_s = smoothstep(1.0 - v_hurt * 0.42, 1.06 - v_hurt * 0.36, bo_n + v_hurt * 0.15) * step(0.02, v_hurt);
+surfaceAlbedo = mix(surfaceAlbedo * (1.0 - v_hurt * 0.4), vec3(0.09), bo_s);
+g_rough = mix(g_rough, 0.7, bo_s);
+vec3 bo_g = normalize(cross(dFdx(WORLD), dFdy(WORLD)));
+normalW = normalize(mix(normalW, bo_g * sign(dot(bo_g, normalW)), v_hurt * 0.7));
 g_glow = bo_head * vec3(1.0, 0.94, 0.82) * v_lamps.x + bo_tail * vec3(1.0, 0.025, 0.012) * v_lamps.y + bo_both * vec3(1.0, 0.32, 0.02) * bo_turn;
+g_glow = g_glow * (1.0 - smoothstep(0.3, 0.6, v_hurt));
 `,
   globals: { g_glow: 'vec3' },
   final: 'finalColor = vec4(finalColor.rgb + g_glow, finalColor.a);\n',
@@ -47,7 +62,7 @@ g_ao = 0.0;
 `,
 }
 
-type Batch = { mesh: Mesh; matrix: Float32Array; tint?: Float32Array; lamps?: Float32Array; count: number }
+type Batch = { mesh: Mesh; matrix: Float32Array; tint?: Float32Array; lamps?: Float32Array; hurt?: Float32Array; count: number }
 const MAX = 160
 
 /** Draws all traffic with one instanced mesh per vehicle type and detail level. */
@@ -64,7 +79,7 @@ export class TrafficView {
     const materials = new Map<Kind, PBRMaterial>()
     for (const kind of Object.keys(KINDS) as Kind[]) {
       const m = stage.material('traffic')
-      new Surface(m, 'traffic', BODY, { t_bodyC: stage.texture(`traffic/${kind}_c.webp`, { invertY: false }), t_bodyM: stage.texture(`traffic/${kind}_m.jpg`, { invertY: false }) })
+      new Surface(m, 'traffic', BODY, { t_bodyC: stage.texture(`traffic/${kind}_c.webp`, { invertY: false }), t_bodyM: stage.texture(`traffic/${kind}_m.jpg`, { invertY: false }) }, ub => ub.updateFloat4('u_half', KINDS[kind].width / 2, KINDS[kind].length / 2, 0, 0))
       m.clearCoat.isEnabled = stage.spec.msaa > 1; m.clearCoat.intensity = 0.7; m.clearCoat.roughness = 0.06
       materials.set(kind, m)
     }
@@ -108,7 +123,8 @@ export class TrafficView {
     const b: Batch = { mesh, matrix: new Float32Array(max * 16), count: 0 }
     mesh.thinInstanceSetBuffer('matrix', b.matrix, 16, false)
     if (painted) {
-      b.tint = new Float32Array(max * 4); b.lamps = new Float32Array(max * 4)
+      b.tint = new Float32Array(max * 4); b.lamps = new Float32Array(max * 4); b.hurt = new Float32Array(max * 4)
+      mesh.thinInstanceSetBuffer('a_hurt', b.hurt, 4, false)
       mesh.thinInstanceSetBuffer('a_tint', b.tint, 4, false); mesh.thinInstanceSetBuffer('a_lamps', b.lamps, 4, false)
     }
     mesh.thinInstanceCount = 0
@@ -148,6 +164,7 @@ export class TrafficView {
       body.tint!.set(this.tint((car.kind === 'truck' ? CURTAIN : PAINT)[car.paint]), i * 4)
       const blink = time * 1.5 % 1 < 0.5 ? 1 : 0, hazard = car.loose ? 1 : 0
       body.lamps!.set([night ? 9 : 2.2, car.brake ? 7 : night ? 1.6 : 0.12, (car.signal < 0 || hazard ? 6 : 0) * blink, (car.signal > 0 || hazard ? 6 : 0) * blink], i * 4)
+      body.hurt!.set(car.harm ?? WHOLE, i * 4)
       if (far < 260) {
         ground(x, y, z, b.yaw, spec.length / 2 + 0.25, spec.width / 2 + 0.22, right, ahead)
         const turned = (this.spin.get(car.id) ?? 0) + Math.hypot(b.vx, b.vz) / spec.radius * dt
@@ -166,11 +183,12 @@ export class TrafficView {
       if (!b.count) continue
       b.mesh.thinInstanceCount = b.count
       b.mesh.thinInstanceBufferUpdated('matrix')
-      if (b.tint) { b.mesh.thinInstanceBufferUpdated('a_tint'); b.mesh.thinInstanceBufferUpdated('a_lamps') }
+      if (b.tint) { b.mesh.thinInstanceBufferUpdated('a_tint'); b.mesh.thinInstanceBufferUpdated('a_lamps'); b.mesh.thinInstanceBufferUpdated('a_hurt') }
     }
   }
 }
 const frame = {} as Frame
+const WHOLE = [0, 0, 0, 0]
 
 /** Right and forward axes on the map plus their rise. */
 function write(m: Float32Array, i: number, rx: number, rz: number, fx: number, fz: number, x: number, y: number, z: number, ry: number, fy: number) {

@@ -1,0 +1,125 @@
+import { Matrix, Vector3 } from '@babylonjs/core/Maths/math.vector'
+import type { AbstractMesh } from '@babylonjs/core/Meshes/abstractMesh'
+import type { Mesh } from '@babylonjs/core/Meshes/mesh'
+import type { TransformNode } from '@babylonjs/core/Meshes/transformNode'
+import { PBRMaterial } from '@babylonjs/core/Materials/PBR/pbrMaterial'
+import { clamp, smoothstep } from '../shared/math.ts'
+import { NOISE, Surface, type SurfaceCode } from './shader.ts'
+
+/** Crumpled panels: faceted light, chipped paint and scratches where `a_harm` says the panel was hit. */
+const PANEL: SurfaceCode = {
+  keep: true,
+  attributes: { a_harm: 'float' }, varyings: { v_harm: 'float', v_place: 'vec3' }, world: 'v_harm = a_harm; v_place = positionUpdated;\n',
+  functions: NOISE,
+  surface: `
+vec3 we_n = normalize(cross(dFdx(WORLD), dFdy(WORLD)));
+float we_s = sign(dot(we_n, normalW));
+float we_h = clamp(v_harm, 0.0, 1.0);
+normalW = normalize(mix(normalW, we_n * we_s, smoothstep(0.12, 0.7, we_h) * 0.75));
+float we_t = v_place.y + vnoise(v_place.xz * 1.7) * 0.22;
+float we_y = vnoise(vec2((v_place.z + v_place.x) * 3.5, we_t * 260.0)) * (0.55 + 0.45 * vnoise(vec2((v_place.z + v_place.x) * 5.0, v_place.y * 6.0)));
+float we_c = vnoise(vec2((v_place.z - v_place.x) * 34.0, v_place.y * 34.0)) * 0.65 + vnoise(vec2((v_place.z + v_place.x) * 90.0, v_place.y * 90.0)) * 0.35;
+float we_w = max(smoothstep(1.08 - we_h * 0.5, 1.12 - we_h * 0.44, we_y + we_h * 0.12), smoothstep(0.98 - we_h * 0.42, 1.03 - we_h * 0.4, we_c + we_h * 0.1)) * smoothstep(0.03, 0.2, we_h);
+g_worn = we_w;
+g_rough = 0.55;
+g_metal = 0.5;
+surfaceAlbedo = mix(surfaceAlbedo * (1.0 - we_h * 0.35), mix(vec3(0.03), vec3(0.17), we_c), we_w);
+`,
+}
+const LAMP: SurfaceCode = {
+  attributes: { a_harm: 'float' }, varyings: { v_harm: 'float' }, world: 'v_harm = a_harm;\n',
+  final: 'finalColor = vec4(finalColor.rgb * (1.0 - smoothstep(0.25, 0.5, v_harm) * 0.93), finalColor.a);\n',
+}
+/** Rays and rings spreading from the point of the hit. */
+const GLASS: SurfaceCode = {
+  keep: true,
+  attributes: { a_harm: 'float' }, uniforms: { u_crack: 'vec4' }, varyings: { v_harm: 'float', v_place: 'vec3' }, world: 'v_harm = a_harm; v_place = positionUpdated;\n',
+  functions: NOISE,
+  surface: `
+vec2 cr_p = v_place.xz - u_crack.xy;
+float cr_r = length(cr_p);
+float cr_a = ATAN2(cr_p.y, cr_p.x) * 3.5 + vnoise(cr_p * 5.0) * 0.8;
+float cr_i = floor(cr_a);
+float cr_k = abs(fract(cr_a) - 0.3 - hash21(vec2(cr_i, 3.0)) * 0.4) * cr_r / 3.5;
+float cr_l = u_crack.z * (0.35 + hash21(vec2(cr_i, 7.0)) * 0.9);
+float cr_ray = (1.0 - smoothstep(0.0015, 0.005, cr_k)) * (1.0 - smoothstep(cr_l * 0.8, cr_l + 0.01, cr_r));
+float cr_q = cr_r * 9.0 + hash21(vec2(cr_i, 11.0)) * 0.7;
+float cr_ring = (1.0 - smoothstep(0.02, 0.06, abs(fract(cr_q) - 0.5))) * (1.0 - smoothstep(u_crack.z * 0.25, u_crack.z * 0.5, cr_r)) * step(0.45, hash21(vec2(cr_i, floor(cr_q))));
+float cr_c = max(cr_ray, cr_ring) * step(0.01, u_crack.z);
+surfaceAlbedo = mix(surfaceAlbedo, vec3(0.75), cr_c);
+alpha = max(alpha, cr_c * 0.6);
+g_worn = cr_c;
+g_rough = 0.6;
+g_metal = 0.0;
+`,
+}
+
+type Part = { mesh: Mesh; to: Matrix; back: Matrix; rest: Float32Array; at: Float32Array; harm: Float32Array }
+const wave = (x: number, y: number, z: number) => Math.sin(x * 17 + z * 9) * Math.sin(y * 21 + x * 5) * 0.6 + Math.sin(z * 31 - y * 13) * Math.sin(x * 27) * 0.4
+
+/** Bends the car's panels where they are hit and keeps the marks until the car is repaired. */
+export class Wear {
+  private readonly parts: Part[] = []
+  private readonly half: { x: number; z: number }
+  private readonly crack = { x: 0, z: 0, size: 0 }
+  private touched = false
+  private static readonly dressed = new WeakSet<PBRMaterial>()
+
+  /** `root` must still stand unrotated at its starting pose, so that parts can be placed in the car's own frame. */
+  constructor(root: TransformNode, meshes: AbstractMesh[], length: number, width: number) {
+    this.half = { x: width / 2, z: length / 2 }
+    const inverse = root.computeWorldMatrix(true).clone().invert()
+    for (const m of meshes) {
+      const mesh = m as Mesh, source = mesh.getVerticesData('position')
+      if (!source) continue
+      mesh.makeGeometryUnique()
+      const rest = new Float32Array(source), harm = new Float32Array(rest.length / 3), to = mesh.computeWorldMatrix(true).multiply(inverse)
+      mesh.setVerticesData('position', new Float32Array(rest), true); mesh.setVerticesData('a_harm', harm, true, 1)
+      this.parts.push({ mesh, to, back: Matrix.Invert(to), rest, at: new Float32Array(rest), harm })
+      const material = mesh.material
+      if (!(material instanceof PBRMaterial) || Wear.dressed.has(material)) continue
+      Wear.dressed.add(material)
+      if (material.name === 'Glass') new Surface(material, 'cracked', GLASS, {}, ub => ub.updateFloat4('u_crack', this.crack.x, this.crack.z, this.crack.size, 0))
+      else if (/light$/.test(material.name)) new Surface(material, 'lamp', LAMP)
+      else if (/^Paint/.test(material.name)) new Surface(material, 'panel', PANEL)
+    }
+  }
+
+  /** `x` right and `z` forward of the car's centre; `strength` is the speed lost in the hit, in m/s. */
+  hit(x: number, z: number, strength: number) {
+    const { half } = this, end = Math.abs(z) / half.z > Math.abs(x) / half.x, deep = clamp(strength / 17, 0, 1) ** 0.8 * (end ? 0.42 : 0.2)
+    const px = clamp(x, -half.x, half.x), pz = clamp(z, -half.z, half.z), py = 0.55
+    const ix = end ? -px / half.x * 0.25 : -Math.sign(px), iz = end ? -Math.sign(pz) : 0
+    const wide = 0.4 + deep * 2.2, mark = clamp(0.22 + strength / 9, 0, 1), limit = end ? 0.5 : 0.24, q = new Vector3(), o = new Vector3()
+    this.touched = true
+    for (const p of this.parts) {
+      let changed = false
+      for (let i = 0; i < p.harm.length; i++) {
+        Vector3.TransformCoordinatesFromFloatsToRef(p.rest[i * 3], p.rest[i * 3 + 1], p.rest[i * 3 + 2], p.to, o)
+        // An end-on hit reaches across the whole nose or tail; a side hit stays local.
+        const far = Math.hypot((o.x - px) * (end ? 0.6 : 1), (o.y - py) * 0.75, o.z - pz) / wide
+        if (far >= 1) continue
+        Vector3.TransformCoordinatesFromFloatsToRef(p.at[i * 3], p.at[i * 3 + 1], p.at[i * 3 + 2], p.to, q)
+        const fall = 1 - smoothstep(0, 1, far), push = deep * fall * (0.85 + wave(o.x, o.y, o.z) * 0.5), buckle = wave(o.z, o.x, o.y) * deep * fall * 0.16
+        q.x += ix * push; q.z += iz * push; q.y += buckle
+        const moved = Vector3.Distance(q, o)
+        if (moved > limit) q.subtractInPlace(o).scaleInPlace(limit / moved).addInPlace(o)
+        p.harm[i] = Math.min(1, p.harm[i] + mark * fall)
+        Vector3.TransformCoordinatesToRef(q, p.back, q)
+        p.at[i * 3] = q.x; p.at[i * 3 + 1] = q.y; p.at[i * 3 + 2] = q.z
+        changed = true
+      }
+      if (changed) { p.mesh.updateVerticesData('position', p.at); p.mesh.updateVerticesData('a_harm', p.harm) }
+    }
+    if (strength > 7 && z > 0) {
+      if (!this.crack.size) { this.crack.x = -px * 0.5; this.crack.z = 0.95 }
+      this.crack.size = Math.max(this.crack.size, clamp(strength / 14, 0.4, 1.3))
+    }
+  }
+
+  repair() {
+    if (!this.touched) return
+    this.touched = false; this.crack.size = 0
+    for (const p of this.parts) { p.at.set(p.rest); p.harm.fill(0); p.mesh.updateVerticesData('position', p.at); p.mesh.updateVerticesData('a_harm', p.harm) }
+  }
+}

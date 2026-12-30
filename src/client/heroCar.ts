@@ -8,6 +8,7 @@ import { DynamicTexture } from '@babylonjs/core/Materials/Textures/dynamicTextur
 import { PBRMaterial } from '@babylonjs/core/Materials/PBR/pbrMaterial'
 import type { VehicleState, CarSpec } from '../shared/vehicle.ts'
 import type { Stage } from './stage.ts'
+import { Wear } from './wear.ts'
 
 export type Pose = {
   x: number; y: number; z: number; yaw: number; pitch: number; roll: number; steer: number
@@ -29,6 +30,7 @@ export class HeroCar {
   private readonly dash?: DynamicTexture
   private glass?: PBRMaterial
   private dashAt = 0
+  readonly wear: Wear
 
   static container?: Promise<AssetContainer>
 
@@ -80,6 +82,7 @@ export class HeroCar {
         material.emissiveTexture = this.dash; material.emissiveColor = Color3.White(); material.emissiveIntensity = 1.6
       }
     }
+    this.wear = new Wear(this.root, gltf.getChildMeshes().filter(m => /^(body|glass|interior)/.test(m.parent!.name) || /^(body|glass|interior)/.test(m.name)), spec.length, spec.width)
     for (const mesh of gltf.getChildMeshes()) {
       mesh.isPickable = false
       mesh.receiveShadows = true
@@ -88,7 +91,7 @@ export class HeroCar {
   }
 
   /** The windscreen is clearer from the driver's seat than it looks from outside. */
-  setInside(on: boolean) { if (this.glass) this.glass.alpha = on ? 0.06 : 0.5 }
+  setInside(on: boolean) { if (this.glass) { this.glass.alpha = on ? 0.06 : 0.5; this.glass.backFaceCulling = !on } }
 
   setVisible(on: boolean) { this.root.setEnabled(on) }
 

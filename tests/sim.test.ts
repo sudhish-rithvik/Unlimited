@@ -139,3 +139,15 @@ test('the same seed gives the same traffic', () => {
   const run = () => { const t = new Traffic(road, 9, 10); t.populate(8000); for (let i = 0; i < 600; i++) t.step(1 / 30, [], [8000 + i]); return t.cars.map(c => [c.id, c.s, c.d, c.v]) }
   assert.deepEqual(run(), run())
 })
+
+test('a rear-end collision marks the right ends of both vehicles', () => {
+  const traffic = new Traffic(road, 3, 0), v = { x: 0, z: 0, yaw: 0, vx: 0, vz: 0, yawRate: 0, mass: 1500, length: 4.36, width: 2 }
+  const f = road.frame(5000), d = road.laneCentre(1)
+  traffic.cars.push({ id: 1, kind: 'sedan', dir: 1, lane: 1, paint: 0, s: 5000, d, v: 0, accel: 0, desired: 20, signal: 0, drift: 0, patience: 9, headway: 1, brake: false })
+  Object.assign(v, { x: f.x + f.tz * d - f.tx * 4.4, z: f.z - f.tx * d - f.tz * 4.4, yaw: Math.atan2(f.tx, f.tz), vx: f.tx * 30, vz: f.tz * 30 })
+  let angle = 9
+  traffic.collide(v, 4995.6, impact => { angle = impact.angle })
+  assert.ok(Math.abs(angle) < 0.75, `player hit at the front, got ${angle}`)
+  const harm = traffic.cars[0].harm!
+  assert.ok(harm[1] > 0.5 && harm[0] === 0 && harm[2] === 0 && harm[3] === 0, `rear only, got ${harm}`)
+})
