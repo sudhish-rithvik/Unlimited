@@ -8,7 +8,9 @@ import { applyDamage, CARS, collideRails, createVehicle, defaultAssists, forward
 import { Audio } from './audio.ts'
 import { CameraRig, VIEW_NAMES, type View } from './camera.ts'
 import { Effects } from './effects.ts'
+import { WEATHER, type Weather } from '../shared/weather.ts'
 import { Ground, weather } from './ground.ts'
+import { Rain } from './rain.ts'
 import { HeroCar, PAINTS, poseOf, type Pose } from './heroCar.ts'
 import { Hud } from './hud.ts'
 import { Input, type Bindable } from './input.ts'
@@ -21,7 +23,7 @@ import { TerrainMesh } from './terrainmesh.ts'
 import { TrafficView } from './trafficView.ts'
 import { Trees } from './trees.ts'
 
-export type Settings = { paint: keyof typeof PAINTS; sky: SkyName; traffic: number; quality: Quality; steering: number; automatic: boolean; abs: boolean; tc: boolean; esc: boolean; volume: number; keys: Record<Bindable, string> }
+export type Settings = { paint: keyof typeof PAINTS; sky: SkyName; traffic: number; quality: Quality; steering: number; automatic: boolean; abs: boolean; tc: boolean; esc: boolean; volume: number; keys: Record<Bindable, string>; weather: Weather }
 export type Run = 'sprint' | 'full' | 'free'
 export type Result = { finished: boolean; time: number; distance: number; top: number; hits: number; cause: string }
 const RUNS: Record<Run, [number, number]> = { ...ROUTES, free: ROUTES.full }
@@ -53,6 +55,9 @@ export class Game {
   readonly rivals: Rivals
   private readonly assists = defaultAssists()
   private readonly effects: Effects
+  private readonly rain: Rain
+  private conditions: { sky: SkyName; weather: Weather }
+  private wanted: { sky: SkyName; weather: Weather } = { sky: 'evening', weather: 'clear' }
   private before: Pose
   private now: Pose
   private carry = 0
@@ -77,7 +82,8 @@ export class Game {
     const road = new Road(data), terrain = await Terrain.load(road, packed)
     progress(0.3, 'Starting the graphics')
     const stage = await Stage.create(canvas, settings.quality, webgl)
-    await stage.light(settings.sky)
+    await stage.light(settings.sky, settings.weather)
+    weather.kind = settings.weather; weather.wet = WEATHER[settings.weather].wet
     progress(0.5, 'Loading the car and traffic')
     const ground = new Ground(stage)
     const [hero, trees, view] = await Promise.all([HeroCar.create(stage, CARS[0], PAINTS[settings.paint], true), Trees.create(stage, terrain), TrafficView.create(stage, road)])
@@ -89,7 +95,8 @@ export class Game {
   private constructor(stage: Stage, terrain: Terrain, parts: Game['parts'], settings: Settings) {
     this.stage = stage; this.terrain = terrain; this.road = terrain.road; this.parts = parts
     this.rig = new CameraRig(stage.camera, terrain)
-    this.effects = new Effects(stage)
+    this.effects = new Effects(stage); this.rain = new Rain(stage)
+    this.conditions = { sky: settings.sky, weather: settings.weather }
     this.rivals = new Rivals(stage, terrain, this.spec)
     this.scale = stage.spec.scale
     this.v = createVehicle(this.spec, terrain, 9080, this.road.laneCentre(1))
@@ -101,6 +108,7 @@ export class Game {
       if (a === 'pause') this.pause()
       if (this.phase !== 'driving' && this.phase !== 'countdown') return
       if (a === 'camera') { this.directing = false; this.input.drag.x = this.input.drag.y = 0; this.rig.next(); this.hud.notice(VIEW_NAMES[this.rig.view]) }
+      if (a === 'horn') this.audio.horn()
       if (a === 'hud') this.hud.toggle()
       if (a === 'mute') { this.audio.muted = !this.audio.muted; this.hud.notice(this.audio.muted ? 'Sound off' : 'Sound on') }
       if (a === 'reset') this.recover()
@@ -114,7 +122,17 @@ export class Game {
     stage.engine.runRenderLoop(() => this.frame(Math.min(0.1, stage.engine.getDeltaTime() / 1000)))
   }
 
+  /** Light and weather. Online the lobby decides, otherwise the settings. */
+  private setConditions(sky: SkyName, kind: Weather) {
+    this.traffic.pace = WEATHER[kind].pace
+    if (this.conditions.sky === sky && this.conditions.weather === kind) return
+    this.conditions = { sky, weather: kind }; weather.kind = kind
+    void this.stage.light(sky, kind).catch(error => console.warn('The light could not be changed.', error))
+  }
+
   apply(s: Settings) {
+    this.wanted = { sky: s.sky, weather: s.weather }
+    if (!this.online || this.phase === 'menu') this.setConditions(s.sky, s.weather)
     // In an online race the server uses the help chosen in the lobby until the race is over.
     if (!this.online || this.phase === 'menu') Object.assign(this.assists, { steering: s.steering, automatic: s.automatic, abs: s.abs, tc: s.tc, esc: s.esc })
     this.input.bind(s.keys)
@@ -128,7 +146,7 @@ export class Game {
     this.run = run; this.from = at ?? from; this.to = to
     this.v = createVehicle(this.spec, this.terrain, this.from, this.road.laneCentre(Math.round(this.road.lanes(this.from)) - 1))
     this.v.damage = noDamage()
-    this.traffic = new Traffic(this.road, Math.floor(Math.random() * 1e6), this.traffic.density)
+    this.traffic = new Traffic(this.road, Math.floor(Math.random() * 1e6), this.traffic.density); this.traffic.pace = WEATHER[this.conditions.weather].pace
     this.traffic.populate(this.from, 110)
     this.before = this.now = poseOf(this.v, 0)
     this.clock = 0; this.top = 0; this.hits = 0; this.overAt = 0; this.started = this.from; this.carry = 0
@@ -195,12 +213,13 @@ export class Game {
     this.clock = 0; this.top = 0; this.hits = 0; this.overAt = 0; this.carry = 0; this.watching = -1; online.finished = false; this.finishers = []
     this.rig.view = 'chase'; this.rig.reset(); this.parts.hero.wear.repair()
     this.phase = 'countdown'; this.count = 3.6; this.input.active = true
+    this.setConditions(lobby.light, lobby.weather); weather.wet = WEATHER[lobby.weather].wet
     online.onHits = hits => this.feel(hits)
     this.directing = false; this.input.drag.x = this.input.drag.y = 0; this.parts.hero.setVisible(!online.spectator)
     void this.rivals.set(lobby.players.map((p, index) => ({ index, name: p.name, paint: p.paint })).filter(p => p.index !== online.index))
   }
 
-  endOnline() { this.online = undefined; this.watching = -1; this.directing = false; this.rivals.clear(); this.parts.hero.setVisible(true) }
+  endOnline() { this.online = undefined; this.watching = -1; this.directing = false; this.rivals.clear(); this.parts.hero.setVisible(true); this.setConditions(this.wanted.sky, this.wanted.weather) }
 
   /** Contacts reported by the server. The own car's rail contacts were already felt here. */
   private feel(hits: Hit[]) {
@@ -314,7 +333,7 @@ export class Game {
     if (this.phase === 'driving' && this.autopilot) controls = this.drive()
     const parked = this.phase === 'menu'
     if (parked) controls = { ...this.drive(), handbrake: false }
-    stepVehicle(v, this.spec, controls, parked ? defaultAssists() : this.assists, this.terrain, weather.wet)
+    stepVehicle(v, this.spec, controls, parked ? defaultAssists() : this.assists, this.terrain, WEATHER[this.conditions.weather].wet)
     const rail = collideRails(v, this.spec, this.road)
     if (rail) this.hit(rail)
     const speed = v.vx * this.road.frame(v.s).tx + v.vz * this.road.frame(v.s).tz
@@ -341,7 +360,7 @@ export class Game {
   private readonly driver = new Driver()
   private drive() {
     const others = [...this.online?.others.values() ?? []].map(o => ({ s: o.s, d: o.d, v: o.speed, length: this.spec.length, width: this.spec.width }))
-    return this.driver.control(this.v, this.spec, this.road, this.traffic, this.phase === 'menu' ? 41 : 78, others)
+    return this.driver.control(this.v, this.spec, this.road, this.traffic, (this.phase === 'menu' ? 41 : 78) * WEATHER[this.conditions.weather].pace, others)
   }
 
   private blend(t: number): Pose {
@@ -374,6 +393,16 @@ export class Game {
     const eye = this.phase === 'menu' && !this.debugView ? this.rig.orbit(p, this.spec.cg, stage.origin, this.time) : this.rig.update(p, this.spec.cg, stage.origin, dt, this.time)
     parts.view.update(this.traffic, eye, [{ x: p.x, y: p.y - this.spec.cg, z: p.z, yaw: p.yaw, length: this.spec.length, width: this.spec.width }], live ? (t - 1) * TICK : 0, this.time, live ? dt : 0)
     this.eye = { x: eye.x, z: eye.z }
+    // The road takes a few seconds to get wet or dry; the grip follows the forecast at once.
+    weather.wet += clamp(WEATHER[this.conditions.weather].wet - weather.wet, -dt * 0.12, dt * 0.25)
+    const lit = this.conditions.sky === 'night' || this.conditions.sky === 'sunset' || this.conditions.weather !== 'clear'
+    parts.hero.lit = lit; this.rivals.light(lit)
+    stage.lamps(p.x + Math.sin(p.yaw) * 1.9, p.y - this.spec.cg + 0.66, p.z + Math.cos(p.yaw) * 1.9, p.yaw, p.pitch, this.conditions.sky === 'night' ? 26 : lit ? 1.5 : 0)
+    if (weather.wet > 0.4 || this.conditions.weather === 'rain') {
+      const wheels = this.traffic.cars.map(c => { const b = this.traffic.body(c); return { x: b.x, y: this.road.frame(c.s).y, z: b.z, vx: b.vx, vz: b.vz, size: KINDS[c.kind].length > 10 ? 3.2 : 1.5 } })
+      for (const q of [own, ...this.rivals.poses()]) wheels.push({ x: q.x - Math.sin(q.yaw) * 1.9, y: q.y - this.spec.cg, z: q.z - Math.cos(q.yaw) * 1.9, vx: Math.sin(q.yaw) * q.speed, vz: Math.cos(q.yaw) * q.speed, size: 1.7 })
+      this.rain.update(weather.wet, this.conditions.weather === 'rain', eye, wheels, inside && this.phase !== 'menu', live ? dt : 0)
+    } else this.rain.update(0, false, eye, [], false, dt)
     const seen = watched ? this.online!.others.get(this.watching) : undefined, at = seen?.s ?? this.v.s
     // Build at most a little scenery per frame; more while nothing has been shown yet.
     const n = this.busy ? 6 : 1
@@ -409,7 +438,7 @@ export class Game {
     const near = this.traffic.cars.map(c => ({ c, gap: Math.hypot(c.s - here.s, c.d - here.d) })).filter(o => o.gap < 55).sort((x, y) => x.gap - y.gap).slice(0, 2)
       .map(({ c, gap }) => ({ distance: gap, pan: (c.d - here.d) / 12, speed: Math.abs(c.v * c.dir - p.speed) * 0.7 + c.v * 0.3, heavy: KINDS[c.kind].length > 10 }))
     this.audio.update({
-      rpm: p.rpm, load: seen ? (seen.out || seen.brake > 0.05 ? 0.1 : 0.8) : v.shifting > 0 ? 0.15 : v.throttle * (v.eliminated ? 0 : 1), speed: Math.abs(p.speed), skid: seen ? 0 : Math.max(...v.wheels.map(w => w.skid)), inside, wet: weather.wet, paved: !!seen || v.wheels[2].paved, near,
+      rpm: p.rpm, gear: p.gear, load: seen ? (seen.out || seen.brake > 0.05 ? 0.1 : 0.8) : v.shifting > 0 ? 0.15 : v.throttle * (v.eliminated ? 0 : 1), speed: Math.abs(p.speed), skid: seen ? 0 : Math.max(...v.wheels.map(w => w.skid)), inside, wet: weather.wet, rain: this.conditions.weather === 'rain', paved: !!seen || v.wheels[2].paved, near,
     }, live && this.phase !== 'menu')
   }
 

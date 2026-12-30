@@ -2,13 +2,13 @@ import { clamp } from '../shared/math.ts'
 import { idleControls, type Controls } from '../shared/vehicle.ts'
 
 /** Actions whose key can be chosen. The arrow keys always steer, too. */
-export const BINDABLE = { throttle: 'Throttle', brake: 'Brake, reverse', left: 'Steer left', right: 'Steer right', handbrake: 'Handbrake', up: 'Gear up', down: 'Gear down', camera: 'Camera', behind: 'Look back', reset: 'Back on road', next: 'Next driver', director: 'Automatic cameras', mute: 'Sound on or off', hud: 'Hide display', pause: 'Pause' }
+export const BINDABLE = { throttle: 'Throttle', brake: 'Brake, reverse', left: 'Steer left', right: 'Steer right', handbrake: 'Handbrake', horn: 'Horn', up: 'Gear up', down: 'Gear down', camera: 'Camera', behind: 'Look back', reset: 'Back on road', next: 'Next driver', director: 'Automatic cameras', mute: 'Sound on or off', hud: 'Hide display', pause: 'Pause' }
 export type Bindable = keyof typeof BINDABLE
-export const DEFAULT_KEYS: Record<Bindable, string> = { throttle: 'KeyW', brake: 'KeyS', left: 'KeyA', right: 'KeyD', handbrake: 'Space', up: 'KeyE', down: 'KeyQ', camera: 'KeyC', behind: 'KeyB', reset: 'KeyR', next: 'KeyN', director: 'KeyT', mute: 'KeyM', hud: 'KeyH', pause: 'KeyP' }
+export const DEFAULT_KEYS: Record<Bindable, string> = { throttle: 'KeyW', brake: 'KeyS', left: 'KeyA', right: 'KeyD', handbrake: 'Space', horn: 'KeyF', up: 'KeyE', down: 'KeyQ', camera: 'KeyC', behind: 'KeyB', reset: 'KeyR', next: 'KeyN', director: 'KeyT', mute: 'KeyM', hud: 'KeyH', pause: 'KeyP' }
 const FIXED: Record<string, string> = { ArrowUp: 'throttle', ArrowDown: 'brake', ArrowLeft: 'left', ArrowRight: 'right', Escape: 'pause', Tab: 'next' }
 export const keyName = (code: string) => code.replace(/^Key|^Digit/, '').replace(/^Arrow/, 'Arrow ').replace(/^(Shift|Control)(Left|Right)$/, '$2 $1').replace(/^Numpad/, 'Num ')
 
-export type Action = 'camera' | 'pause' | 'reset' | 'mute' | 'hud' | 'next' | 'director' | `pick${number}`
+export type Action = 'camera' | 'pause' | 'reset' | 'mute' | 'hud' | 'next' | 'director' | 'horn' | `pick${number}`
 
 /** Keyboard and gamepad driving input. Keys are ramped so that a tap gives a small correction. */
 export class Input {
@@ -46,7 +46,7 @@ export class Input {
       if (this.active) e.preventDefault()
       this.source = 'keyboard'
       if (k === 'up') this.shift = 1; else if (k === 'down') this.shift = -1
-      else if (k === 'camera' || k === 'pause' || k === 'reset' || k === 'mute' || k === 'hud' || k === 'next' || k === 'director') this.onAction(k)
+      else if (k === 'camera' || k === 'pause' || k === 'reset' || k === 'mute' || k === 'hud' || k === 'next' || k === 'director' || k === 'horn') this.onAction(k)
       else this.held.add(k)
     })
     window.addEventListener('keyup', e => { const k = this.keys[e.code]; if (k) this.held.delete(k) })

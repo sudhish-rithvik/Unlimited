@@ -1,5 +1,6 @@
 import type { Road } from './road.ts'
 import type { Terrain } from './terrain.ts'
+import { WEATHER, type Light, type Weather } from './weather.ts'
 import { KINDS, Traffic, type Kind, type TrafficCar } from './traffic.ts'
 import { applyDamage, CARS, collideBodies, collideRails, createVehicle, defaultAssists, forwardSpeed, idleControls, noDamage, speedOf, stepVehicle, TICK, type Assists, type Body, type CarSpec, type Controls, type Damage, type Impact, type VehicleState } from './vehicle.ts'
 
@@ -15,8 +16,8 @@ export function halt(v: VehicleState, brake: number, steer = 0): Controls {
 }
 
 /** One tick of a player's car. The browser runs exactly this ahead of the server. */
-export function stepPlayer(v: VehicleState, spec: CarSpec, controls: Controls, assists: Assists, terrain: Terrain, finished: boolean): Impact | undefined {
-  stepVehicle(v, spec, finished ? halt(v, 0.6, controls.steer) : controls, assists, terrain, 0)
+export function stepPlayer(v: VehicleState, spec: CarSpec, controls: Controls, assists: Assists, terrain: Terrain, finished: boolean, wet = 0): Impact | undefined {
+  stepVehicle(v, spec, finished ? halt(v, 0.6, controls.steer) : controls, assists, terrain, wet)
   const rail = collideRails(v, spec, terrain.road)
   if (rail && !finished && applyDamage(v.damage, rail, spec.mass)) v.eliminated = true
   return rail
@@ -37,6 +38,8 @@ export class Session {
   phase: Phase = 'lobby'
   run: Run = 'sprint'
   density = 1
+  weather: Weather = 'clear'
+  light: Light = 'evening'
   players: Player[] = []
   traffic: Traffic
   tick = 0
@@ -63,6 +66,7 @@ export class Session {
     this.players = this.players.filter(p => !p.left)
     const [from] = RUNS[this.run], lanes = Math.round(this.road.lanes(from))
     this.traffic = new Traffic(this.road, seed, 13 * this.density)
+    this.traffic.pace = WEATHER[this.weather].pace
     this.traffic.populate(from, 110)
     this.players.forEach((p, i) => {
       p.v = createVehicle(this.spec, this.terrain, from + 32 - Math.floor(i / 2) * 9, this.road.laneCentre(Math.max(0, lanes - 1 - i % 2)))
@@ -139,7 +143,7 @@ export class Session {
   }
 
   private move(p: Player, controls: Controls) {
-    const rail = stepPlayer(p.v, this.spec, controls, p.assists, this.terrain, p.finish > 0)
+    const rail = stepPlayer(p.v, this.spec, controls, p.assists, this.terrain, p.finish > 0, WEATHER[this.weather].wet)
     if (rail) this.note(p, rail)
   }
 

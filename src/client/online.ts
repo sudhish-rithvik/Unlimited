@@ -1,12 +1,13 @@
 import { Client, type Room } from '@colyseus/sdk'
 import { lerp, wrapAngle } from '../shared/math.ts'
 import { stepPlayer, unpackCar, unpackOther, unpackState, type Hit, type Other, type Run } from '../shared/session.ts'
+import { WEATHER, type Light, type Weather } from '../shared/weather.ts'
 import type { Terrain } from '../shared/terrain.ts'
 import type { Traffic } from '../shared/traffic.ts'
 import { TICK, type Assists, type CarSpec, type Controls, type Impact, type VehicleState } from '../shared/vehicle.ts'
 
 export type Seat = { id: string; name: string; paint: string; ready: boolean; connected: boolean; left: boolean; finish: number; out: boolean; s: number; top: number; hits: number }
-export type Lobby = { phase: 'lobby' | 'countdown' | 'race' | 'results'; host: string; run: Run; density: number; order: number[]; watchers: string[]; players: Seat[] }
+export type Lobby = { phase: 'lobby' | 'countdown' | 'race' | 'results'; host: string; run: Run; density: number; weather: Weather; light: Light; order: number[]; watchers: string[]; players: Seat[] }
 export type Me = { name: string; paint: string; automatic: boolean; steering: number; abs: boolean; tc: boolean; esc: boolean }
 type Snapshot = [tick: number, phase: 0 | 1 | 2, time: number, ack: number, own: number[], penalty: number, others: number[][], hits: Hit[]]
 
@@ -69,6 +70,7 @@ export class Online {
   get index() { return this.lobby?.players.findIndex(p => p.id === this.room.sessionId) ?? -1 }
   /** True for someone without a car of their own. */
   get spectator() { return !!this.lobby && this.index < 0 }
+  private get wet() { return WEATHER[this.lobby?.weather ?? 'clear'].wet }
   get hosting() { return this.lobby?.host === this.room.sessionId }
   send(type: string, data?: unknown) { this.room.send(type, data) }
   leave() { this.onEnd = () => {}; clearInterval(this.timer); void this.room.leave() }
@@ -120,7 +122,7 @@ export class Online {
     // Before the first input has been used there is nothing to compare with.
     if (!ack && !w.eliminated && Math.hypot(v.x - w.x, v.z - w.z) < 3) return v
     this.corrections++
-    for (const p of this.pending) { stepPlayer(w, this.spec, p.controls, assists, this.terrain, this.finished); this.note(p, w) }
+    for (const p of this.pending) { stepPlayer(w, this.spec, p.controls, assists, this.terrain, this.finished, this.wet); this.note(p, w) }
     const dx = v.x + this.error.x - w.x, dz = v.z + this.error.z - w.z
     if (Math.hypot(dx, dz) < 8) { this.error.x = dx; this.error.z = dz; this.error.yaw = wrapAngle(v.yaw + this.error.yaw - w.yaw) } else this.error.x = this.error.z = this.error.yaw = 0
     return w
@@ -133,7 +135,7 @@ export class Online {
   predict(v: VehicleState, controls: Controls, assists: Assists): Impact | undefined {
     // The server sees rounded values, so the same ones are used here.
     const c: Controls = { throttle: Math.round(controls.throttle * 1000) / 1000, brake: Math.round(controls.brake * 1000) / 1000, steer: Math.round(controls.steer * 1000) / 1000, handbrake: controls.handbrake, shift: Math.sign(controls.shift) }
-    const rail = stepPlayer(v, this.spec, c, assists, this.terrain, this.finished)
+    const rail = stepPlayer(v, this.spec, c, assists, this.terrain, this.finished, this.wet)
     const p = { seq: ++this.seq, controls: c } as Online['pending'][number]
     this.note(p, v); this.pending.push(p)
     if (this.pending.length > 120) this.pending.shift()

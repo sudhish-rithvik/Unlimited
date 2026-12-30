@@ -1,5 +1,12 @@
 # Changelog
 
+## Weather, night and sound, 30 December 2026
+
+- Drive at night, in rain or in fog. Light and weather change at once, without loading the page again. Online the host chooses for everyone.
+- At night your low beams light the road, and other vehicles have theirs on.
+- Rain makes the road shine, throws up spray, lengthens braking and slows the traffic.
+- New sounds: horn (F), rain, turbo, gear changes and buttons.
+
 ## Menus and display, 30 December 2026
 
 - New screens: garage, settings and best times. Every key can be changed, and settings also open from the pause sheet.

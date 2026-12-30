@@ -2,7 +2,7 @@ import { Client } from '@colyseus/sdk'
 import { expect, test, type Browser, type Page } from '@playwright/test'
 
 /* Two real browsers against the real server. */
-type Hook = { rig: { view: string; heading: number }; autopilot: boolean; phase: string; watching: number; clock: number; v: { s: number; d: number; vx: number; vz: number; eliminated: boolean }; online?: { corrections: number; seq: number; others: Map<number, { s: number; x: number; z: number; out: boolean }>; error: { x: number; z: number }; room: unknown }; rivals: { pose(i: number): { x: number; z: number } | undefined }; now: { x: number; z: number } }
+type Hook = { conditions: { sky: string; weather: string }; rig: { view: string; heading: number }; autopilot: boolean; phase: string; watching: number; clock: number; v: { s: number; d: number; vx: number; vz: number; eliminated: boolean }; online?: { corrections: number; seq: number; others: Map<number, { s: number; x: number; z: number; out: boolean }>; error: { x: number; z: number }; room: unknown }; rivals: { pose(i: number): { x: number; z: number } | undefined }; now: { x: number; z: number } }
 const game = <T>(page: Page, f: (g: Hook) => T) => page.evaluate(`(${f.toString()})(window.__game)`) as Promise<T>
 
 async function open(page: Page, url: string, problems: string[]) {
@@ -16,7 +16,7 @@ async function open(page: Page, url: string, problems: string[]) {
 test.afterEach(({ browser }) => Promise.all(browser.contexts().map(c => c.close())))
 
 /** Two pages in one lobby, both ready to drive. */
-async function pair(browser: Browser, problems: string[]) {
+async function pair(browser: Browser, problems: string[], weather?: string) {
   const options = { viewport: { width: 960, height: 540 } }
   const [a, b] = await Promise.all([browser.newContext(options).then(c => c.newPage()), browser.newContext(options).then(c => c.newPage())])
   await open(a, '/?q=low', problems)
@@ -30,6 +30,10 @@ async function pair(browser: Browser, problems: string[]) {
   await b.getByRole('button', { name: 'Join race' }).click()
   await expect(a.locator('#seats')).toContainText('Ben')
   await expect(a.getByRole('button', { name: 'Start race' })).toBeDisabled()
+  if (weather) {
+    await a.locator('#lobby-light').selectOption('night'); await a.locator('#lobby-weather').selectOption(weather)
+    await expect(b.locator('#lobby-weather')).toHaveValue(weather); await expect(b.locator('#lobby-weather')).toBeDisabled()
+  }
   await b.getByRole('button', { name: 'Ready', exact: true }).click()
   await a.getByRole('button', { name: 'Start race' }).click()
   for (const p of [a, b]) await expect.poll(() => game(p, g => g.phase), { timeout: 15_000 }).toBe('driving')
@@ -37,7 +41,9 @@ async function pair(browser: Browser, problems: string[]) {
 }
 
 test('two players meet by invite, race and see each other', async ({ browser }) => {
-  const problems: string[] = [], [a, b] = await pair(browser, problems)
+  const problems: string[] = [], [a, b] = await pair(browser, problems, 'rain')
+  // The host's choice reaches both.
+  for (const p of [a, b]) expect(await game(p, g => g.conditions)).toEqual({ sky: 'night', weather: 'rain' })
   // One sets off first: two autopilots side by side may pick the same free lane and touch, which rightly causes corrections.
   await game(a, g => { g.autopilot = true })
   await expect.poll(() => game(a, g => g.v.s - g.online!.others.get(1)!.s), { timeout: 15_000 }).toBeGreaterThan(40)

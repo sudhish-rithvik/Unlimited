@@ -21,6 +21,7 @@ Open http://localhost:3000. Set `PORT` and `HOST` to change the address. `npm ru
 | W, S or ↑, ↓ | Throttle, brake |
 | A, D or ←, → | Steer |
 | Space | Handbrake |
+| F | Horn |
 | Q, E | Shift down, up (manual gears) |
 | C, B | Change camera, look back |
 | R | Back on the road, 5 seconds added |

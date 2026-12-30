@@ -19,6 +19,8 @@ export class Rivals {
 
   constructor(stage: Stage, terrain: Terrain, spec: CarSpec) { this.stage = stage; this.terrain = terrain; this.spec = spec }
 
+  light(on: boolean) { for (const r of this.cars.values()) r.hero.lit = on }
+  poses() { return [...this.cars.values()].flatMap(r => r.pose ?? []) }
   pose(index: number) { return this.cars.get(index)?.pose }
   hero(index: number) { return this.cars.get(index)?.hero }
 

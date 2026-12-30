@@ -8,12 +8,13 @@ import { $, clock, drawRoute } from './client/hud.ts'
 
 const query = new URLSearchParams(location.search)
 const STORE = 'unlimited.settings'
-const defaults: Settings = { paint: 'carmine', sky: 'evening', traffic: 1, quality: 'high', steering: 1, automatic: true, abs: true, tc: true, esc: true, volume: 0.7, keys: DEFAULT_KEYS }
+const defaults: Settings = { paint: 'carmine', sky: 'evening', traffic: 1, quality: 'high', steering: 1, automatic: true, abs: true, tc: true, esc: true, volume: 0.7, keys: DEFAULT_KEYS, weather: 'clear' }
 let saved: Partial<Settings> = {}
 try { saved = JSON.parse(localStorage.getItem(STORE) ?? '{}') as Partial<Settings> } catch { /* first visit or blocked storage */ }
 const settings: Settings = { ...defaults, ...saved, keys: { ...DEFAULT_KEYS, ...saved.keys } }
 if (query.has('q')) settings.quality = query.get('q') as Settings['quality']
 if (query.has('sky')) settings.sky = query.get('sky') as Settings['sky']
+if (query.has('weather')) settings.weather = query.get('weather') as Settings['weather']
 const store = () => { try { localStorage.setItem(STORE, JSON.stringify(settings)) } catch { /* storage is optional */ } }
 
 const progress = (share: number, text: string) => { $('load-bar').style.width = `${share * 100}%`; $('load-text').textContent = text }
@@ -33,12 +34,13 @@ async function main() {
 
   const select = (id: string, value: string, change: (v: string) => boolean) => {
     const el = $<HTMLSelectElement>(id); el.value = value
-    el.addEventListener('change', () => { const reload = change(el.value); store(); if (reload) { query.delete('q'); query.delete('sky'); location.search = query.toString() } else game.apply(settings) })
+    el.addEventListener('change', () => { const reload = change(el.value); store(); if (reload) { query.delete('q'); location.search = query.toString() } else game.apply(settings) })
   }
   garage(game.spec, settings, () => { store(); game.apply(settings) })
   keySettings(game.input, settings, store)
-  // These rebuild materials or buffers, so the page starts again with the new choice.
-  select('set-sky', settings.sky, v => { settings.sky = v as Settings['sky']; return true })
+  select('set-sky', settings.sky, v => { settings.sky = v as Settings['sky']; return false })
+  select('set-weather', settings.weather, v => { settings.weather = v as Settings['weather']; return false })
+  // This rebuilds materials and buffers, so the page starts again with the new choice.
   select('set-quality', settings.quality, v => { settings.quality = v as Settings['quality']; return true })
   select('set-traffic', String(settings.traffic), v => { settings.traffic = +v; return false })
   select('set-steer', String(settings.steering), v => { settings.steering = +v; return false })
@@ -53,14 +55,15 @@ async function main() {
     if (query.has('room')) { query.delete('room'); history.replaceState(null, '', `${location.pathname}${query.size ? `?${query}` : ''}`) }
   }
   // Garage, settings and best times open over the menu, the settings also over the pause sheet.
+  document.addEventListener('click', e => { if ((e.target as Element).closest?.('button')) game.audio.tick() })
   const open = (id: string) => {
     const running = game.phase !== 'menu'
     for (const p of document.querySelectorAll<HTMLElement>('.panel')) p.hidden = p.id !== id
     if (id) $(id).classList.toggle('over', running)
     if (id === 'settings') {
-      for (const k of ['set-quality', 'set-sky']) $<HTMLSelectElement>(k).disabled = running
-      for (const k of ['set-steer', 'set-gears', 'set-abs', 'set-tc', 'set-esc']) $<HTMLSelectElement>(k).disabled = !!online
-      $('settings-note').textContent = online ? 'Driving help stays as it was in the lobby. Quality and light can be changed in the main menu.' : running ? 'Quality and light can be changed in the main menu.' : ''
+      $<HTMLSelectElement>('set-quality').disabled = running
+      for (const k of ['set-sky', 'set-weather', 'set-steer', 'set-gears', 'set-abs', 'set-tc', 'set-esc']) $<HTMLSelectElement>(k).disabled = !!online
+      $('settings-note').textContent = online ? 'Driving help, light and weather stay as they were in the lobby. Quality can be changed in the main menu.' : running ? 'Quality can be changed in the main menu.' : ''
     }
     if (id === 'times') void showTimes('sprint')
     if (id) { if (!running) $('menu').hidden = true; $(id).querySelector<HTMLElement>('button, select')?.focus() }
@@ -104,6 +107,7 @@ async function main() {
   const wanted = () => query.get('room') ?? (/room=([\w-]+)/.exec(codeField.value)?.[1] ?? codeField.value.trim())
   codeField.addEventListener('input', () => { if (!online) showLobby(false) })
   const showLobby = (focus = true) => { $('menu').hidden = true; $('lobby').hidden = false; $('lobby-open').hidden = !online; mainButton.hidden = false; mainButton.disabled = false; $('lobby-watch').hidden = !!online || !wanted(); $('code-field').hidden = !!online || query.has('room'); if (!online) { mainButton.textContent = wanted() ? 'Join race' : 'Create lobby'; say(''); if (focus) nameField.focus() } }
+  const LOBBY = ['lobby-run', 'lobby-traffic', 'lobby-light', 'lobby-weather']
   const drawLobby = (l: Lobby) => {
     if (!online) return
     $('watchers').textContent = l.watchers.length ? `Watching: ${l.watchers.join(', ')}` : ''
@@ -115,7 +119,8 @@ async function main() {
     }))
     const url = new URL(location.pathname, location.origin); url.searchParams.set('room', online.room.roomId); $<HTMLInputElement>('invite').value = url.href; $('lobby-code').textContent = `Code: ${online.room.roomId}`
     const run = $<HTMLSelectElement>('lobby-run'), traffic = $<HTMLSelectElement>('lobby-traffic')
-    run.value = l.run; traffic.value = String(l.density); run.disabled = traffic.disabled = !hosting
+    run.value = l.run; traffic.value = String(l.density); $<HTMLSelectElement>('lobby-light').value = l.light; $<HTMLSelectElement>('lobby-weather').value = l.weather
+    for (const id of LOBBY) $<HTMLSelectElement>(id).disabled = !hosting
     mainButton.textContent = hosting ? 'Start race' : own?.ready ? 'Not ready' : 'Ready'
     mainButton.disabled = hosting && waiting > 0
     say(hosting ? waiting ? `Waiting for ${waiting} ${waiting === 1 ? 'player' : 'players'} to be ready.` : l.players.length > 1 ? 'Everyone is ready.' : 'Send the invite link to your friends, or start alone.' : own?.ready || online.spectator ? 'Waiting for the host to start.' : '')
@@ -162,7 +167,7 @@ async function main() {
   $('lobby-watch').addEventListener('click', () => { if (!online) void connect(true) })
   $('lobby-leave').addEventListener('click', menu)
   nameField.addEventListener('change', () => online?.send('me', me()))
-  for (const id of ['lobby-run', 'lobby-traffic']) $(id).addEventListener('change', () => online?.send('settings', { run: $<HTMLSelectElement>('lobby-run').value, density: +$<HTMLSelectElement>('lobby-traffic').value }))
+  for (const id of LOBBY) $(id).addEventListener('change', () => online?.send('settings', { run: $<HTMLSelectElement>('lobby-run').value, density: +$<HTMLSelectElement>('lobby-traffic').value, light: $<HTMLSelectElement>('lobby-light').value, weather: $<HTMLSelectElement>('lobby-weather').value }))
   $('copy').addEventListener('click', async () => {
     const field = $<HTMLInputElement>('invite')
     try { await navigator.clipboard.writeText(field.value); say('Invite link copied.') } catch { field.select(); say('Copy the marked link.') }

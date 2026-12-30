@@ -127,7 +127,9 @@ export class SignShop {
       material.albedoTexture = t; material.roughness = 0.42; material.metallic = 0
       material.transparencyMode = 1; material.alphaCutOff = 0.5
       // Retroreflective film returns some light towards the viewer.
-      material.emissiveTexture = t; material.emissiveColor = Color3.White(); material.emissiveIntensity = stage.sky === 'night' ? 0.5 : 0.1
+      material.emissiveTexture = t; material.emissiveColor = Color3.White(); 
+      const shine = () => { material.emissiveIntensity = stage.sky === 'night' ? 0.16 : 0.1 }
+      shine(); stage.relit.push(shine); material.onDisposeObservable.add(() => { stage.relit.splice(stage.relit.indexOf(shine), 1) })
       entry = { material, uses: 0 }; this.made.set(sign.key, entry)
     }
     entry.uses++

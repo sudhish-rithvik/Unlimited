@@ -1,6 +1,6 @@
 import { expect, test } from '@playwright/test'
 
-type Hook = { phase: string; autopilot: boolean; assists: { tc: boolean }; input: { controls: { throttle: number } }; start(run: string, at?: number): void }
+type Hook = { conditions: { sky: string; weather: string }; stage: { sky: string }; phase: string; autopilot: boolean; assists: { tc: boolean }; input: { controls: { throttle: number } }; start(run: string, at?: number): void }
 const game = <T>(page: import('@playwright/test').Page, f: (g: Hook) => T) => page.evaluate(`(${f.toString()})(window.__game)`) as Promise<T>
 
 test('garage, settings, keys and best times', async ({ page }) => {
@@ -16,6 +16,9 @@ test('garage, settings, keys and best times', async ({ page }) => {
   await page.getByRole('button', { name: 'Settings' }).click()
   await page.getByLabel('Traction control').selectOption('false')
   expect(await game(page, g => g.assists.tc)).toBe(false)
+  // Light and weather change without loading the page again.
+  await page.locator('#set-sky').selectOption('night'); await page.locator('#set-weather').selectOption('fog')
+  await expect.poll(() => game(page, g => g.stage.sky)).toBe('night'); expect(await game(page, g => g.conditions)).toEqual({ sky: 'night', weather: 'fog' })
   // Throttle moves to J. Brake then takes J too, which swaps the two.
   await page.locator('[data-key=throttle]').click(); await page.keyboard.press('KeyJ'); await expect(page.locator('[data-key=throttle]')).toHaveText('J')
   await page.locator('[data-key=brake]').click(); await page.keyboard.press('KeyJ')

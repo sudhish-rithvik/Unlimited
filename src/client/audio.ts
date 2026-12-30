@@ -29,7 +29,7 @@ class Engine extends AudioWorkletProcessor {
 }
 registerProcessor('engine', Engine)`
 
-export type Sound = { rpm: number; load: number; speed: number; skid: number; inside: boolean; wet: number; paved: boolean; near: { distance: number; pan: number; speed: number; heavy: boolean }[] }
+export type Sound = { rpm: number; gear: number; load: number; speed: number; skid: number; inside: boolean; wet: number; rain: boolean; paved: boolean; near: { distance: number; pan: number; speed: number; heavy: boolean }[] }
 
 /** All sound is synthesised, so there are no recordings to license or load. */
 export class Audio {
@@ -54,7 +54,7 @@ export class Audio {
     const d = this.buffer.getChannelData(0); let pink = 0
     for (let i = 0; i < d.length; i++) { pink = pink * 0.96 + (Math.random() * 2 - 1) * 0.12; d[i] = pink + (Math.random() * 2 - 1) * 0.18 }
     this.cabin = ctx.createBiquadFilter(); this.cabin.type = 'lowpass'; this.cabin.frequency.value = 16000; this.cabin.connect(this.master)
-    for (const [name, type] of [['wind', 'bandpass'], ['road', 'lowpass'], ['skid', 'bandpass'], ['pass0', 'bandpass'], ['pass1', 'bandpass']] as const) {
+    for (const [name, type] of [['wind', 'bandpass'], ['road', 'lowpass'], ['skid', 'bandpass'], ['pass0', 'bandpass'], ['pass1', 'bandpass'], ['rain', 'highpass'], ['turbo', 'bandpass']] as const) {
       const src = ctx.createBufferSource(), filter = ctx.createBiquadFilter(), gain = ctx.createGain()
       src.buffer = this.buffer; src.loop = true; src.loopStart = 0; filter.type = type; gain.gain.value = 0
       src.connect(filter).connect(gain)
@@ -79,7 +79,12 @@ export class Audio {
     set(this.engineGain.gain, (0.24 + 0.3 * s.load) * (s.inside ? 0.72 : 1))
     set(this.cabin.frequency, s.inside ? 2600 : 16000, 0.1)
     const fast = clamp(s.speed / 90, 0, 1)
-    const { wind, road, skid } = this.noise
+    const { wind, road, skid, rain, turbo } = this.noise
+    // Drops on the roof are duller than rain in the open.
+    set(rain.filter.frequency, s.inside ? 700 : 2400, 0.1); set(rain.gain.gain, s.rain ? s.inside ? 0.5 : 0.3 : 0, 0.6)
+    const boost = clamp((s.rpm - 1800) / 4200, 0, 1) * s.load
+    set(turbo.filter.frequency, 2600 + 5200 * clamp(s.rpm / 7000, 0, 1), 0.12); turbo.filter.Q.value = 14; set(turbo.gain.gain, boost * 0.32, boost > 0.1 ? 0.25 : 0.05)
+    if (s.gear !== this.gear) { if (this.gear !== undefined && s.speed > 3) this.shift(); this.gear = s.gear }
     set(wind.filter.frequency, 380 + 900 * fast); wind.filter.Q.value = 0.5; set(wind.gain.gain, fast ** 2 * 0.75)
     set(road.filter.frequency, (s.paved ? 180 : 420) + 460 * fast); set(road.gain.gain, smoothstep(1, 40, s.speed) * (s.paved ? 0.34 : 0.95) + s.wet * fast * 0.4)
     set(skid.filter.frequency, 850 + 260 * fast); skid.filter.Q.value = 7; set(skid.gain.gain, s.paved ? s.skid * 1.5 : 0, 0.03)
@@ -88,6 +93,35 @@ export class Audio {
       set(n.gain.gain, o ? clamp(9 / Math.max(5, o.distance), 0, 1.4) * smoothstep(3, 45, o.speed) * (o.heavy ? 1.1 : 0.7) : 0, 0.05)
       if (o) { set(n.filter.frequency, (o.heavy ? 240 : 420) + o.speed * 7); n.filter.Q.value = 0.7; set(n.pan!.pan, clamp(o.pan, -0.9, 0.9)) }
     }
+  }
+
+  private gear?: number
+  /** Short thump of the gearbox. */
+  private shift() {
+    const ctx = this.ctx
+    if (!ctx || this.muted) return
+    const t = ctx.currentTime, o = ctx.createOscillator(), g = ctx.createGain()
+    o.type = 'triangle'; o.frequency.setValueAtTime(120, t); o.frequency.exponentialRampToValueAtTime(45, t + 0.08)
+    g.gain.setValueAtTime(0.3, t); g.gain.exponentialRampToValueAtTime(0.001, t + 0.1); o.connect(g).connect(this.cabin); o.start(t); o.stop(t + 0.12)
+  }
+
+  /** Two-tone horn. */
+  horn() {
+    const ctx = this.ctx
+    if (!ctx || this.muted) return
+    const t = ctx.currentTime, g = ctx.createGain(), f = ctx.createBiquadFilter(); f.type = 'lowpass'; f.frequency.value = 2600
+    g.gain.setValueAtTime(0.0001, t); g.gain.exponentialRampToValueAtTime(0.16, t + 0.02); g.gain.setValueAtTime(0.16, t + 0.42); g.gain.exponentialRampToValueAtTime(0.0001, t + 0.5)
+    for (const hz of [415, 523]) { const o = ctx.createOscillator(); o.type = 'sawtooth'; o.frequency.value = hz; o.connect(f); o.start(t); o.stop(t + 0.55) }
+    f.connect(g).connect(this.cabin)
+  }
+
+  /** Quiet tick for buttons. Menus are silent until a first click has started the sound. */
+  tick() {
+    const ctx = this.ctx
+    if (!ctx || this.muted) return
+    const t = ctx.currentTime, o = ctx.createOscillator(), g = ctx.createGain()
+    o.type = 'sine'; o.frequency.setValueAtTime(1500, t); o.frequency.exponentialRampToValueAtTime(900, t + 0.04)
+    g.gain.setValueAtTime(0.09 * this.volume, t); g.gain.exponentialRampToValueAtTime(0.0001, t + 0.05); o.connect(g).connect(ctx.destination); o.start(t); o.stop(t + 0.06)
   }
 
   /** Metal and glass hit; `force` runs from 0 to about 1.5. */

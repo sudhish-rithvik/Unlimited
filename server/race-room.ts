@@ -4,6 +4,7 @@ import { clamp } from '../src/shared/math.ts'
 import { Road, type RouteData } from '../src/shared/road.ts'
 import { packCar, packOther, packState, SEATS, Session, type Player } from '../src/shared/session.ts'
 import { Terrain } from '../src/shared/terrain.ts'
+import { isLight, isWeather } from '../src/shared/weather.ts'
 import { times } from './times.ts'
 import { TICK } from '../src/shared/vehicle.ts'
 
@@ -51,6 +52,8 @@ export class RaceRoom extends Room {
       const d = object(data)
       if (d.run === 'sprint' || d.run === 'full') session.run = d.run
       if (d.density === 0.5 || d.density === 1 || d.density === 1.5) session.density = d.density
+      if (isWeather(d.weather)) session.weather = d.weather
+      if (isLight(d.light)) session.light = d.light
       this.tell()
     })
     this.onMessage('start', client => {
@@ -97,7 +100,7 @@ export class RaceRoom extends Room {
   private tell() {
     const { session } = this
     this.broadcast('lobby', {
-      phase: session.phase, host: this.host, run: session.run, density: session.density, order: session.ranking(), watchers: [...this.watchers.values()].map(w => w.name),
+      phase: session.phase, host: this.host, run: session.run, density: session.density, weather: session.weather, light: session.light, order: session.ranking(), watchers: [...this.watchers.values()].map(w => w.name),
       players: session.players.map(p => ({ id: p.id, name: p.name, paint: p.paint, ready: p.ready, connected: p.connected, left: p.left, finish: p.finish, out: p.v.eliminated, s: Math.round(p.v.s), top: p.top, hits: p.hits })),
     })
   }

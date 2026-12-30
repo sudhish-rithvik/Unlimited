@@ -30,6 +30,7 @@ import '@babylonjs/core/Lights/Shadows/shadowGeneratorSceneComponent'
 import '@babylonjs/core/Meshes/thinInstanceMesh'
 import '@babylonjs/core/Engines/WebGPU/Extensions/engine.multiRender'
 import '@babylonjs/core/Engines/Extensions/engine.multiRender'
+import type { Light, Weather } from '../shared/weather.ts'
 import { Surface, type SurfaceCode } from './shader.ts'
 
 export type Quality = 'low' | 'medium' | 'high' | 'ultra'
@@ -44,20 +45,22 @@ export const QUALITY: Record<Quality, QualitySpec> = {
   ultra: { scale: 1, msaa: 4, shadowSize: 2048, cascades: 4, shadowRange: 380, ssao: true, view: 9000, trees: 1400, treeDensity: 1.15, nearTrees: 130, grass: 60, traffic: 16, anisotropy: 16 },
 }
 
-export type SkyName = 'day' | 'evening' | 'sunset' | 'overcast' | 'night'
+export type SkyName = Light
 type SkySpec = {
   /** Horizontal position and height of the sun or moon in the panorama. */
   u: number; elevation: number
   /** Compass direction the light should come from, in degrees clockwise from north. */
   azimuth: number
   sun: [number, number, number]; power: number; disk: number; ambient: number; exposure: number; density: number; gain: number; contrast: number
+  /** Colour correction of the picture; takes the brown town glow out of the night sky. */
+  tint?: [number, number, number]
 }
 export const SKIES: Record<SkyName, SkySpec> = {
   day: { u: 0.5951, elevation: 47.86, azimuth: 150, sun: [1, 0.94, 0.84], power: 13, disk: 1, ambient: 1, exposure: 0.62, density: 0.000085, gain: 1, contrast: 1.16 },
   evening: { u: 0.6002, elevation: 19.12, azimuth: 285, sun: [1, 0.78, 0.52], power: 13, disk: 1, ambient: 1, exposure: 0.56, density: 0.00011, gain: 1, contrast: 1.16 },
   sunset: { u: 0.6046, elevation: 4, azimuth: 318, sun: [1, 0.5, 0.22], power: 7, disk: 1, ambient: 1, exposure: 0.62, density: 0.00013, gain: 1, contrast: 1.14 },
   overcast: { u: 0.5819, elevation: 30, azimuth: 200, sun: [1, 0.98, 0.95], power: 0.9, disk: 0, ambient: 1.15, exposure: 0.95, density: 0.0002, gain: 1, contrast: 1.1 },
-  night: { u: 0.558, elevation: 50.32, azimuth: 160, sun: [0.6, 0.75, 1], power: 1.6, disk: 0.05, ambient: 0.6, exposure: 0.22, density: 0.00016, gain: 0.35, contrast: 1.1 },
+  night: { u: 0.558, elevation: 50.32, azimuth: 160, sun: [0.6, 0.75, 1], power: 1.6, disk: 0.05, ambient: 1, exposure: 0.46, density: 0.00016, gain: 0.35, contrast: 1.12, tint: [0.42, 0.62, 1.05] },
 }
 
 const HORIZON = 128
@@ -70,37 +73,53 @@ attribute position: vec3f; uniform viewProjection: mat4x4f; uniform eye: vec3f; 
 }`
 ShaderStore.ShadersStoreWGSL.skyFragmentShader = `
 varying dir: vec3f; var skySampler: sampler; var sky: texture_2d<f32>;
-uniform sun: vec3f; uniform sunColor: vec3f; uniform turn: f32; uniform gain: f32; uniform haze: vec3f;
+uniform sun: vec3f; uniform sunColor: vec3f; uniform turn: f32; uniform gain: f32; uniform tint: vec3f; uniform haze: vec3f; uniform mist: f32;
 @fragment fn main(input: FragmentInputs) -> FragmentOutputs {
   let d = normalize(fragmentInputs.dir);
   let u = atan2(d.z, d.x) / 6.2831853 + 0.5 + uniforms.turn;
   let v = acos(clamp(max(d.y, 0.004), -1.0, 1.0)) / 3.14159265;
   let t = textureSampleLevel(sky, skySampler, vec2f(u, 1.0 - v), 0.0).rgb;
-  var c = pow(t, vec3f(2.2)) * 9.0 * uniforms.gain;
+  var c = pow(t, vec3f(2.2)) * 9.0 * uniforms.gain * uniforms.tint;
   let a = max(dot(d, uniforms.sun), 0.0);
   c += uniforms.sunColor * (smoothstep(0.99992, 0.99997, a) * 60.0 + pow(a, 900.0) * 2.0 + pow(a, 60.0) * 0.16);
+  c = mix(c, uniforms.haze, uniforms.mist * exp(-max(d.y, 0.0) * 2.2));
   fragmentOutputs.color = vec4f(c, 1.0);
 }`
 ShaderStore.ShadersStore.skyVertexShader = `
 attribute vec3 position; uniform mat4 viewProjection; uniform vec3 eye; varying vec3 dir;
 void main() { dir = position; gl_Position = viewProjection * vec4(position * 9000.0 + eye, 1.0); }`
 ShaderStore.ShadersStore.skyFragmentShader = `precision highp float;
-varying vec3 dir; uniform sampler2D sky; uniform vec3 sun; uniform vec3 sunColor; uniform float turn; uniform float gain; uniform vec3 haze;
+varying vec3 dir; uniform sampler2D sky; uniform vec3 sun; uniform vec3 sunColor; uniform float turn; uniform float gain; uniform vec3 tint; uniform vec3 haze; uniform float mist;
 void main() {
   vec3 d = normalize(dir);
   float u = atan(d.z, d.x) / 6.2831853 + 0.5 + turn;
   float v = acos(clamp(max(d.y, 0.004), -1.0, 1.0)) / 3.14159265;
-  vec3 c = pow(texture2DLodEXT(sky, vec2(u, 1.0 - v), 0.0).rgb, vec3(2.2)) * 9.0 * gain;
+  vec3 c = pow(texture2DLodEXT(sky, vec2(u, 1.0 - v), 0.0).rgb, vec3(2.2)) * 9.0 * gain * tint;
   float a = max(dot(d, sun), 0.0);
   c += sunColor * (smoothstep(0.99992, 0.99997, a) * 60.0 + pow(a, 900.0) * 2.0 + pow(a, 60.0) * 0.16);
+  c = mix(c, haze, mist * exp(-max(d.y, 0.0) * 2.2));
   gl_FragColor = vec4(c, 1.0);
 }`
 
 /** Distance haze whose colour is read from the sky's own horizon, so far terrain melts into it in every direction. */
 const AIR: SurfaceCode = {
-  uniforms: { u_air: 'vec4' },
+  uniforms: { u_air: 'vec4', u_beam: 'vec4', u_aim: 'vec4' },
   textures: ['t_horizon'],
   final: `
+// Low beam of the car that is shown: bright close to the dark-light edge, wide near the car, little above the edge.
+if (u_beam.w > 0.01) {
+vec3 air_lit = WORLD - u_beam.xyz;
+float air_ld = max(length(air_lit), 0.01);
+vec3 air_lv = air_lit / air_ld;
+float air_fwd = dot(air_lv.xz, u_aim.xy);
+float air_side = dot(air_lv.xz, vec2(u_aim.y, -u_aim.x)) / max(air_fwd, 0.05);
+float air_up = air_lv.y - u_aim.z * max(air_fwd, 0.0);
+float air_wide = mix(2.2, 11.0, smoothstep(4.0, 45.0, air_ld));
+float air_low2 = smoothstep(0.012, -0.012, air_up - max(air_side, 0.0) * 0.05);
+float air_beam = smoothstep(0.02, 0.3, air_fwd) * (exp(-air_side * air_side * air_wide) * (0.05 + 0.95 * air_low2)) / (1.0 + air_ld * air_ld / 2200.0);
+float air_face = 0.3 + 0.7 * max(dot(normalW, -air_lv), 0.0);
+finalColor = vec4(finalColor.rgb + surfaceAlbedo * vec3(1.0, 0.93, 0.82) * (air_beam * air_face * u_beam.w), finalColor.a);
+}
 vec3 air_ray = WORLD - EYE;
 float air_far = length(air_ray);
 vec3 air_dir = air_ray / max(air_far, 0.001);
@@ -128,6 +147,10 @@ export class Stage {
   private domeMaterial!: ShaderMaterial
   private horizon!: RawTexture
   private readonly air = { density: 0.0001, turn: 0, gain: 1 }
+  private readonly beam = [0, 0, 0, 0, 0, 1, 0, 0]
+  /** Called after the light has changed. */
+  readonly relit: (() => void)[] = []
+  private turnLight = 0
   private readonly sunDir = new Vector3(0, 1, 0)
   readonly gpu: string
   drawing = false
@@ -171,22 +194,36 @@ export class Stage {
     if (this.drawing) this.engine.onEndFrameObservable.addOnce(apply); else apply()
   }
 
-  async light(name: SkyName) {
-    this.sky = name
-    const { scene } = this, spec = SKIES[name], base = '/textures/sky_' + name
+  /** Lamps of the shown car, in map coordinates. `power` 0 switches them off. */
+  lamps(x: number, y: number, z: number, yaw: number, pitch: number, power: number) {
+    this.beam.splice(0, 8, x - this.origin.x, y, z - this.origin.z, power, Math.sin(yaw), Math.cos(yaw), Math.sin(pitch) - 0.004, 0)
+  }
+
+  /** Changes light and weather; can be called at any time. */
+  async light(name: SkyName, weather: Weather = 'clear') {
+    const turnLight = ++this.turnLight
+    // Rain and fog need clouds; at night the same clouds are only faintly lit.
+    const sky = weather === 'clear' ? name : 'overcast'
+    const { scene } = this, base = '/textures/sky_' + sky, spec: SkySpec = { ...SKIES[sky] }
+    let mist = 0
+    if (name === 'night' && weather !== 'clear') Object.assign(spec, { gain: 0.075, power: 2, exposure: 0.48, tint: [0.55, 0.72, 1] })
+    const late = name === 'evening' || name === 'sunset' ? 0.72 : 1
+    if (weather === 'rain') { spec.density = 0.0009; spec.exposure *= 0.86 * late; spec.power *= 0.35; mist = 0.35 }
+    if (weather === 'fog') { spec.density = 0.0085; spec.exposure *= 0.92 * late; spec.power *= 0.25; mist = 0.98 }
     const el = spec.elevation * Math.PI / 180, az = spec.azimuth * Math.PI / 180
     this.sunDir.set(Math.sin(az) * Math.cos(el), Math.sin(el), Math.cos(az) * Math.cos(el))
     // Turn the panorama so that its sun lies in the wanted compass direction.
     const theta = Math.atan2(this.sunDir.z, this.sunDir.x)
     const turn = spec.u - (theta / (2 * Math.PI) + 0.5)
-    Object.assign(this.air, { density: spec.density, turn, gain: spec.gain })
-
     const [image, env] = await Promise.all([
       createImageBitmap(await (await fetch(base + '.jpg')).blob()),
       new Promise<HDRCubeTexture>((done, fail) => {
         const t: HDRCubeTexture = new HDRCubeTexture(base + '.hdr', scene, 128, false, true, false, true, () => done(t), m => fail(new Error(m)))
       }),
     ])
+    if (turnLight !== this.turnLight) { env.dispose(); image.close(); return }
+    this.sky = name
+    Object.assign(this.air, { density: spec.density, turn, gain: spec.gain })
     env.rotationY = -turn * 2 * Math.PI
     scene.environmentTexture?.dispose()
     scene.environmentTexture = env
@@ -196,23 +233,28 @@ export class Stage {
     const canvas = new OffscreenCanvas(HORIZON, 1), g = canvas.getContext('2d', { willReadFrequently: true })!
     g.drawImage(image, 0, image.height * 0.468, image.width, image.height * 0.028, 0, 0, HORIZON, 1)
     const strip = g.getImageData(0, 0, HORIZON, 1).data
-    const smooth = new Uint8Array(HORIZON * 4)
+    if (spec.tint) for (let i = 0; i < strip.length; i++) if (i % 4 < 3) strip[i] = strip[i] * spec.tint[i % 4] ** (1 / 2.2)
+    const smooth = new Uint8Array(HORIZON * 4), mean = [0, 0, 0, 0]
+    for (let i = 0; i < strip.length; i++) mean[i % 4] += strip[i] / HORIZON
     for (let i = 0; i < HORIZON; i++) for (let c = 0; c < 4; c++) {
       let sum = 0
       for (let j = -3; j <= 3; j++) sum += strip[((i + j + HORIZON) % HORIZON) * 4 + c]
-      smooth[i * 4 + c] = sum / 7
+      smooth[i * 4 + c] = (sum / 7 * (1 - mist) + mean[c] * mist)
     }
     if (this.horizon) this.horizon.update(smooth)
     else {
       this.horizon = RawTexture.CreateRGBATexture(smooth, HORIZON, 1, scene, false, false, Texture.BILINEAR_SAMPLINGMODE)
       this.horizon.wrapU = Texture.WRAP_ADDRESSMODE
     }
-    this.buildSky(base + '.jpg', spec, turn)
+    const haze = mean.slice(0, 3).map(c => (c / 255) ** 2.2 * 9 * spec.gain)
+    this.buildSky(base + '.jpg', spec, turn, haze, mist)
     this.buildSun(spec)
     this.buildPost(spec)
+    for (const f of this.relit) f()
   }
 
-  private buildSky(url: string, spec: SkySpec, turn: number) {
+  private skyTexture?: Texture
+  private buildSky(url: string, spec: SkySpec, turn: number, haze: number[], mist: number) {
     const { scene } = this
     if (!this.dome) {
       this.dome = CreateSphere('sky', { segments: 24, diameter: 2, sideOrientation: 1 }, scene)
@@ -220,7 +262,7 @@ export class Stage {
       this.dome.alwaysSelectAsActiveMesh = true
       this.dome.isPickable = false
       this.domeMaterial = new ShaderMaterial('sky', scene, 'sky', {
-        attributes: ['position'], uniforms: ['viewProjection', 'eye', 'sun', 'sunColor', 'turn', 'gain', 'haze'], samplers: ['sky'], shaderLanguage: this.engine.isWebGPU ? 1 : 0,
+        attributes: ['position'], uniforms: ['viewProjection', 'eye', 'sun', 'sunColor', 'turn', 'gain', 'tint', 'haze', 'mist'], samplers: ['sky'], shaderLanguage: this.engine.isWebGPU ? 1 : 0,
       })
       this.domeMaterial.backFaceCulling = false
       this.domeMaterial.disableDepthWrite = true
@@ -232,14 +274,14 @@ export class Stage {
     const old = this.domeMaterial
     const texture = new Texture(url, scene, true, true, Texture.BILINEAR_SAMPLINGMODE)
     texture.wrapU = Texture.WRAP_ADDRESSMODE; texture.wrapV = Texture.CLAMP_ADDRESSMODE
-    old.setTexture('sky', texture)
+    old.setTexture('sky', texture); this.skyTexture?.dispose(); this.skyTexture = texture
     old.setVector3('sun', this.sunDir)
     old.setVector3('eye', Vector3.Zero())
     const glow = spec.disk * spec.power / 13
     old.setVector3('sunColor', new Vector3(spec.sun[0] * glow, spec.sun[1] * glow, spec.sun[2] * glow))
     old.setFloat('turn', turn)
-    old.setFloat('gain', spec.gain)
-    old.setVector3('haze', Vector3.Zero())
+    old.setFloat('gain', spec.gain); old.setVector3('tint', new Vector3(...spec.tint ?? [1, 1, 1]))
+    old.setVector3('haze', new Vector3(haze[0], haze[1], haze[2])); old.setFloat('mist', mist)
   }
 
   private buildSun(spec: SkySpec) {
@@ -288,6 +330,8 @@ export class Stage {
     if (!(material instanceof PBRMaterial) || material.pluginManager?.getPlugin('air')) return
     new Surface(material, 'air', AIR, { t_horizon: this.horizon }, ub => {
       ub.updateFloat4('u_air', this.air.density, 30, this.air.turn, this.air.gain)
+      const b = this.beam
+      ub.updateFloat4('u_beam', b[0], b[1], b[2], b[3]); ub.updateFloat4('u_aim', b[4], b[5], b[6], b[7])
     })
   }
 

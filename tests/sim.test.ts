@@ -4,6 +4,7 @@ import { test } from 'node:test'
 import { Road, type RouteData } from '../src/shared/road.ts'
 import { Terrain } from '../src/shared/terrain.ts'
 import { KINDS, Traffic } from '../src/shared/traffic.ts'
+import { WEATHER } from '../src/shared/weather.ts'
 import { applyDamage, CARS, collideBodies, collideRails, createVehicle, defaultAssists, forwardSpeed, idleControls, noDamage, stepVehicle, TICK, type Body, type Controls } from '../src/shared/vehicle.ts'
 
 const data = JSON.parse(readFileSync('public/routes/a9.json', 'utf8')) as RouteData
@@ -173,4 +174,23 @@ test('the figures shown in the garage are what the simulation reaches', () => {
     while (forwardSpeed(v) > 0.3) step({ brake: 1 })
     const stop = Math.hypot(v.x - from.x, v.z - from.z); assert.ok(Math.abs(stop - spec.measured.stop) < 2, `100 to 0: ${stop.toFixed(1)}`)
   }
+})
+
+test('rain lengthens the braking distance and slows the traffic', () => {
+  const stop = (wet: number) => {
+    const s = 8000, d = road.laneCentre(1), v = createVehicle(spec, terrain, s, d)
+    const go = (c: Partial<Controls>) => stepVehicle(v, spec, { ...idleControls(), ...c, steer: follow(d)(v) }, defaultAssists(), terrain, wet)
+    while (forwardSpeed(v) < 27.8) go({ throttle: 1 })
+    const from = v.s; while (forwardSpeed(v) > 0.5) go({ brake: 1 })
+    return v.s - from
+  }
+  const dry = stop(WEATHER.clear.wet), wet = stop(WEATHER.rain.wet)
+  console.log(`100-0 dry ${dry.toFixed(1)} m, rain ${wet.toFixed(1)} m`)
+  assert.ok(wet > dry * 1.2 && wet < dry * 1.8, `${dry} and ${wet}`)
+  const pace = (k: number) => {
+    const t = new Traffic(road, 5, 9); t.pace = k; t.populate(8000, 110)
+    for (let i = 0; i < 1200; i++) t.step(TICK, [], [8000 + i * TICK * 30])
+    const cars = t.cars.filter(c => c.dir > 0); return cars.reduce((n, c) => n + c.v, 0) / cars.length
+  }
+  assert.ok(pace(WEATHER.rain.pace) < pace(1) * 0.93)
 })

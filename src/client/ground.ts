@@ -1,10 +1,11 @@
 import type { PBRMaterial } from '@babylonjs/core/Materials/PBR/pbrMaterial'
 import { COVER, type Terrain } from '../shared/terrain.ts'
+import type { Weather } from '../shared/weather.ts'
 import { NOISE, Surface, type SurfaceCode } from './shader.ts'
 import type { Stage } from './stage.ts'
 
 /** Weather shared by all outdoor surfaces. */
-export const weather = { wet: 0 }
+export const weather: { wet: number; kind: Weather } = { wet: 0, kind: 'clear' }
 
 /**
  * Fields, meadow, woodland floor and verges. Vertex colour carries cover weights: r crops, g forest,

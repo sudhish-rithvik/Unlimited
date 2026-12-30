@@ -70,14 +70,14 @@ export class HeroCar {
         this.paints.push([material, name.startsWith('Paint 1') ? 1 : 0.55])
         material.metallicTexture = null
         material.metallic = 0.55; material.roughness = 0.36
-        material.clearCoat.isEnabled = true; material.clearCoat.intensity = 1; material.clearCoat.roughness = 0.035
+        material.clearCoat.isEnabled = true; material.clearCoat.intensity = 0.75; material.clearCoat.roughness = 0.035
       } else if (name === 'Glass') {
         material.subSurface.isRefractionEnabled = false; material.subSurface.isTranslucencyEnabled = false
         material.albedoColor = new Color3(0.012, 0.014, 0.015); material.metallic = 0; material.roughness = 0.03
         material.alpha = cockpit ? 0.24 : 0.5; material.transparencyMode = PBRMaterial.PBRMATERIAL_ALPHABLEND
         material.backFaceCulling = true; this.glass = material
       } else if (name === 'Brakelight') this.lamps[0] = material
-      else if (name === 'Headlight') material.emissiveIntensity = 1.4
+      else if (name === 'Headlight') { this.lamps[1] = material; material.emissiveIntensity = 1.4 }
       else if (name === 'Signallight') material.emissiveIntensity = 0
       else if (name === 'Dashboard' && cockpit) {
         this.dash = new DynamicTexture('dash', { width: 1024, height: 256 }, stage.scene, true)
@@ -102,6 +102,8 @@ export class HeroCar {
   /** Seats and dashboard cannot be made out from afar. */
   setInterior(on: boolean) { for (const m of this.inner) m.setEnabled(on) }
 
+  /** Driving lights on. */
+  lit = false
   setVisible(on: boolean) { this.root.setEnabled(on) }
 
   update(p: Pose, now: number) {
@@ -129,7 +131,8 @@ export class HeroCar {
       wheel.position.y = travel; this.calipers[i].position.y = travel
     }
     if (this.steering) Quaternion.RotationAxisToRef(new Vector3(0, 0.36, -0.93).normalize(), p.steer * 6, this.steering.rotationQuaternion!)
-    if (this.lamps[0]) this.lamps[0].emissiveIntensity = p.brake > 0.05 ? 3 : 0.35
+    if (this.lamps[0]) this.lamps[0].emissiveIntensity = p.brake > 0.05 ? 3 : this.lit ? 1.1 : 0.35
+    if (this.lamps[1]) this.lamps[1].emissiveIntensity = this.lit ? 7 : 1.4
     if (this.dash && now - this.dashAt > 60) { this.dashAt = now; this.drawDash(p) }
   }
 

@@ -5,6 +5,7 @@ import type { PBRMaterial } from '@babylonjs/core/Materials/PBR/pbrMaterial'
 import { CreateGround } from '@babylonjs/core/Meshes/Builders/groundBuilder'
 import { Road, type Frame } from '../shared/road.ts'
 import { CURTAIN, KINDS, PAINT, type Kind, type Traffic, type TrafficCar } from '../shared/traffic.ts'
+import { weather } from './ground.ts'
 import { NOISE, Surface, type SurfaceCode } from './shader.ts'
 import type { Stage } from './stage.ts'
 
@@ -62,6 +63,17 @@ g_ao = 0.0;
 `,
 }
 
+/** Light of the low beams on the road, drawn as one soft patch ahead of each car. */
+const POOL: SurfaceCode = {
+  attributes: { a_spot: 'vec2' }, varyings: { v_spot: 'vec2' }, world: 'v_spot = a_spot;\n',
+  surface: `
+float po_y = v_spot.y * 0.5 + 0.5;
+float po_w = v_spot.x / (0.25 + 0.75 * po_y);
+surfaceAlbedo = vec3(0.0);
+alpha = exp(-po_w * po_w * 3.5) * smoothstep(0.0, 0.12, po_y) * (1.0 - smoothstep(0.35, 1.0, po_y)) * (1.0 - smoothstep(0.8, 1.0, abs(v_spot.x)));
+`,
+}
+
 type Batch = { mesh: Mesh; matrix: Float32Array; tint?: Float32Array; lamps?: Float32Array; hurt?: Float32Array; count: number }
 const MAX = 160
 
@@ -113,6 +125,11 @@ export class TrafficView {
     new Surface(dark, 'contact', CONTACT)
     spot.material = dark
     view.add('contact', spot, false, MAX * 2)
+    const pool = spot.clone('pool'), lit = stage.material('pool'); pool.makeGeometryUnique(); pool.setVerticesData('a_spot', at, false, 2)
+    lit.albedoColor = Color3.Black(); lit.transparencyMode = 2; lit.alpha = 0.99; lit.alphaMode = 1; lit.metallicF0Factor = 0; lit.zOffset = -3; lit.disableLighting = true; lit.environmentIntensity = 0
+    lit.emissiveColor = new Color3(1, 0.92, 0.8); lit.emissiveIntensity = 0.3
+    new Surface(lit, 'pool', POOL); pool.material = lit
+    view.add('pool', pool, false, MAX)
     return view
   }
 
@@ -139,13 +156,14 @@ export class TrafficView {
 
   /** `lead` is how far, in seconds, to draw ahead of the last simulation step. */
   update(traffic: Traffic, eye: { x: number; z: number }, extra: { x: number; y: number; z: number; yaw: number; length: number; width: number }[], lead: number, time: number, dt: number) {
-    const ax = Math.round(eye.x / 64) * 64, az = Math.round(eye.z / 64) * 64, night = this.stage.sky === 'night' || this.stage.sky === 'sunset'
+    const ax = Math.round(eye.x / 64) * 64, az = Math.round(eye.z / 64) * 64, night = this.stage.sky === 'night' || this.stage.sky === 'sunset' || weather.kind !== 'clear'
     for (const b of this.batches.values()) { b.count = 0; b.mesh.position.set(ax, 0, az) }
     const contact = this.batches.get('contact')!
     const ground = (x: number, y: number, z: number, yaw: number, length: number, width: number, nx: number, nz: number) => {
       const s = Math.sin(yaw), c = Math.cos(yaw)
       write(contact.matrix, contact.count++, c * width, -s * width, s * length, c * length, x - ax, y + 0.012, z - az, -(nx * c - nz * s) * width, -(nx * s + nz * c) * length)
     }
+    const pool = this.batches.get('pool')!, dark = this.stage.sky === 'night'
     for (const car of traffic.cars) {
       const b = traffic.body(car), spec = KINDS[car.kind]
       const x = b.x + (car.loose ? 0 : b.vx * lead), z = b.z + (car.loose ? 0 : b.vz * lead)
@@ -165,6 +183,7 @@ export class TrafficView {
       const blink = time * 1.5 % 1 < 0.5 ? 1 : 0, hazard = car.loose ? 1 : 0
       body.lamps!.set([night ? 9 : 2.2, car.brake ? 7 : night ? 1.6 : 0.12, (car.signal < 0 || hazard ? 6 : 0) * blink, (car.signal > 0 || hazard ? 6 : 0) * blink], i * 4)
       body.hurt!.set(car.harm ?? WHOLE, i * 4)
+      if (dark && far < 420 && !car.loose && pool.count < MAX) { const l = spec.length / 2 + 13; write(pool.matrix, pool.count++, c * 5.5, -s * 5.5, s * 13, c * 13, x + s * l - ax, y + ahead * l + 0.03, z + c * l - az, right * 5.5, ahead * 13) }
       if (far < 260) {
         ground(x, y, z, b.yaw, spec.length / 2 + 0.25, spec.width / 2 + 0.22, right, ahead)
         const turned = (this.spin.get(car.id) ?? 0) + Math.hypot(b.vx, b.vz) / spec.radius * dt

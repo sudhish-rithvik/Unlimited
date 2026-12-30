@@ -35,6 +35,8 @@ export class Traffic {
   readonly cars: TrafficCar[] = []
   /** Vehicles per kilometre and lane. */
   density: number
+  /** Below 1 in rain and fog, when everyone drives more slowly. */
+  pace = 1
   readonly road: Road
   private readonly rand: () => number
   private nextId = 1
@@ -131,7 +133,7 @@ export class Traffic {
     const lanes = Math.round(this.road.lanes(car.s + car.dir * 60)), limit = this.road.limit(car.s)
     const f = this.road.frame(car.s)
     // Slow down for bends and for posted limits.
-    const desired = Math.min(car.desired, limit ? limit / 3.6 * 1.06 : Infinity, Math.sqrt(3.2 / Math.max(1e-4, Math.abs(f.k))))
+    const desired = Math.min(car.desired * this.pace, limit ? limit / 3.6 * 1.06 : Infinity, Math.sqrt(3.2 / Math.max(1e-4, Math.abs(f.k))))
     const here = this.neighbours(car, row, index, players, car.d, 1.15)
     car.accel = this.follow(car, desired, here.ahead, here.aheadV)
     if (car.signal) {
