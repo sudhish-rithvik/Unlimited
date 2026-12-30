@@ -4,7 +4,11 @@ Up to eight players race over a private invite link. The server decides everythi
 
 **Playing.** Choose *Race with friends*, send the invite link, and start when everyone is ready. The address in the link must be reachable by every player. A `localhost` link works only on the same computer. Over the internet, host the server behind HTTPS with WebSocket support.
 
-**Best times.** The server keeps finish times of online races in `data/times.sqlite` (`TIMES_DB` sets another place). Times driven alone stay in the player's browser.
+**Route.** The host's route is fixed when the lobby is created. A guest's browser asks for it first and loads that map.
+
+**Runs.** Sprint and full route are won by time. In *Weave* the server counts points for three minutes. In *Last car standing* a hard contact, or falling 1.5 km behind the leader, puts a car out.
+
+**Best results.** The server keeps results of online races in `data/times.sqlite` (`TIMES_DB` sets another place). Results driven alone stay in the player's browser.
 
 **Server** (`server/race-room.ts`, rules in `src/shared/session.ts`). It runs vehicles, traffic, contacts, damage and finishing at 60 Hz. A browser cannot move its car faster by sending more inputs, because each one uses up server time. Out-of-range input is clamped.
 

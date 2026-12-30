@@ -5,15 +5,25 @@ import { Road, type RouteData } from '../src/shared/road.ts'
 import { packCar, packOther, packState, SEATS, Session, type Player } from '../src/shared/session.ts'
 import { Terrain } from '../src/shared/terrain.ts'
 import { isLight, isWeather } from '../src/shared/weather.ts'
+import { board, isRun, routeOf, scored, ROUTES } from '../src/shared/routes.ts'
 import { times } from './times.ts'
 import { TICK } from '../src/shared/vehicle.ts'
 
-let map: Promise<Terrain> | undefined
-/** The map is read once and shared by all rooms. */
-const loadMap = () => map ??= (async () => {
-  const [text, bin] = await Promise.all([readFile('public/routes/a9.json', 'utf8'), readFile('public/routes/a9.bin')])
-  return Terrain.load(new Road(JSON.parse(text) as RouteData), bin.buffer.slice(bin.byteOffset, bin.byteOffset + bin.byteLength) as ArrayBuffer)
-})()
+const maps = new Map<string, Promise<Terrain>>()
+/** Each map is read once and shared by all rooms. */
+const loadMap = (key: string) => {
+  let map = maps.get(key)
+  if (!map) {
+    map = (async () => {
+      const [text, bin] = await Promise.all([readFile(`public/routes/${key}.json`, 'utf8'), readFile(`public/routes/${key}.bin`)])
+      return Terrain.load(new Road(JSON.parse(text) as RouteData), bin.buffer.slice(bin.byteOffset, bin.byteOffset + bin.byteLength) as ArrayBuffer)
+    })()
+    maps.set(key, map); map.catch(() => maps.delete(key))
+  }
+  return map
+}
+/** Route of every open room, by room code. */
+export const rooms = new Map<string, string>()
 
 const object = (v: unknown): Record<string, unknown> => typeof v === 'object' && v !== null ? v as Record<string, unknown> : {}
 const number = (v: unknown, lo: number, hi: number) => typeof v === 'number' && Number.isFinite(v) ? clamp(v, lo, hi) : 0
@@ -31,8 +41,10 @@ export class RaceRoom extends Room {
   private host = ''
   private readonly watchers = new Map<string, { name: string; watch: number }>()
 
-  async onCreate() {
-    this.session = new Session(await loadMap())
+  async onCreate(options: unknown) {
+    // The route belongs to the room, because every browser has to load its map first.
+    const route = (routeOf(object(options).route) ?? ROUTES[0]).key
+    this.session = new Session(await loadMap(route)); rooms.set(this.roomId, route)
     void this.setPrivate(true)
     const { session } = this
     const player = (client: Client) => session.players.find(p => p.id === client.sessionId)
@@ -50,7 +62,7 @@ export class RaceRoom extends Room {
     this.onMessage('settings', (client, data: unknown) => {
       if (client.sessionId !== this.host || session.phase !== 'lobby') return
       const d = object(data)
-      if (d.run === 'sprint' || d.run === 'full') session.run = d.run
+      if (isRun(d.run)) session.run = d.run
       if (d.density === 0.5 || d.density === 1 || d.density === 1.5) session.density = d.density
       if (isWeather(d.weather)) session.weather = d.weather
       if (isLight(d.light)) session.light = d.light
@@ -84,9 +96,11 @@ export class RaceRoom extends Room {
         session.step()
         if (session.phase !== 'lobby' && session.tick % 3 === 0) this.snapshot(session.tick % 6 === 0)
       }
-      if (session.phase !== phase) { phase = session.phase; if (phase === 'results') { this.snapshot(true); for (const p of session.players) if (p.finish) times.add(session.run, { name: p.name, time: p.finish, top: p.top, density: session.density }) } this.tell() }
+      if (session.phase !== phase) { phase = session.phase; if (phase === 'results') { this.snapshot(true); for (const p of session.players) if (scored(session.run) ? !p.left : p.finish) times.add(board(session.road.data.key, session.run), { name: p.name, time: p.finish, top: p.top, score: session.run === 'weave' ? p.weave.points : Math.round(p.v.s - session.span[0]), density: session.density }) } this.tell() }
     }, 1000 / 60)
   }
+
+  onDispose() { rooms.delete(this.roomId) }
 
   private describe(p: Player, d: Record<string, unknown>) {
     if ('name' in d) p.name = cleanName(d.name)
@@ -101,7 +115,7 @@ export class RaceRoom extends Room {
     const { session } = this
     this.broadcast('lobby', {
       phase: session.phase, host: this.host, run: session.run, density: session.density, weather: session.weather, light: session.light, order: session.ranking(), watchers: [...this.watchers.values()].map(w => w.name),
-      players: session.players.map(p => ({ id: p.id, name: p.name, paint: p.paint, ready: p.ready, connected: p.connected, left: p.left, finish: p.finish, out: p.v.eliminated, s: Math.round(p.v.s), top: p.top, hits: p.hits })),
+      players: session.players.map(p => ({ id: p.id, name: p.name, paint: p.paint, ready: p.ready, connected: p.connected, left: p.left, finish: p.finish, out: p.v.eliminated, s: Math.round(p.v.s), top: p.top, hits: p.hits, points: p.weave.points })),
     })
   }
 
@@ -116,7 +130,7 @@ export class RaceRoom extends Room {
         if (traffic) this.traffic(client, session.players[watcher.watch] ?? session.players[0])
       }
       if (!p) continue
-      client.send('s', [session.tick, session.phase === 'countdown' ? 0 : session.phase === 'race' ? 1 : 2, session.time, p.ack, packState(p.v), p.penalty, others.filter((_, i) => i !== index), hits])
+      client.send('s', [session.tick, session.phase === 'countdown' ? 0 : session.phase === 'race' ? 1 : 2, session.time, p.ack, packState(p.v), p.penalty, others.filter((_, i) => i !== index), hits, p.weave.points, p.weave.chain])
       if (!traffic) continue
       this.traffic(client, p.finish || p.v.eliminated ? session.players[p.watch] ?? p : p)
     }

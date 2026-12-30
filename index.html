@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="theme-color" content="#0b0d10">
   <title>Unlimited: Autobahn racing</title>
-  <meta name="description" content="Race the A9 from München to Nürnberg through live traffic, in the browser.">
+  <meta name="description" content="Race on the German Autobahn through live traffic, in the browser.">
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%230b0d10'/%3E%3Cpath d='M9 6v12a7 7 0 0 0 14 0V6' fill='none' stroke='%23ffb21a' stroke-width='4'/%3E%3C/svg%3E">
 </head>
 <body>
@@ -16,16 +16,18 @@
   <main id="menu" class="screen menu" hidden>
     <header><h1>Unlimited</h1></header>
     <section class="route">
-      <canvas id="route-map" width="640" height="150" aria-label="Map of the route from München to Nürnberg"></canvas>
-      <div class="route-text"><h2><span class="shield">9</span> München to Nürnberg</h2><p id="route-facts"></p></div>
+      <canvas id="route-map" width="640" height="150" aria-label="Map of the route"></canvas>
+      <div class="route-text"><h2><span class="shield" id="route-shield">9</span><select id="set-route" aria-label="Route"></select></h2><p id="route-facts"></p></div>
     </section>
     <section class="choices">
-      <button class="go" data-run="sprint"><b>Sprint</b><span>8 km through the Holledau hills</span></button>
-      <button class="go" data-run="full"><b>Full route</b><span>33.3 km, München to Nürnberg</span></button>
+      <button class="go" data-run="sprint"><b>Sprint</b><span id="sprint-text"></span></button>
+      <button class="go" data-run="full"><b>Full route</b><span id="full-text"></span></button>
+      <button class="go" data-run="weave"><b>Weave</b><span>Three minutes of close passes for points</span></button>
+      <button class="go" data-run="life"><b>One life</b><span>How far without a hard contact?</span></button>
       <button class="go" data-run="free"><b>Free drive</b><span>No clock, no finish</span></button>
       <button class="go wide" id="friends"><b>Race with friends</b><span>Up to eight players, by invite link</span></button>
     </section>
-    <nav class="more"><button class="plain" data-open="garage">Garage</button><button class="plain" data-open="settings">Settings</button><button class="plain" data-open="times">Best times</button></nav>
+    <nav class="more"><button class="plain" data-open="garage">Garage</button><button class="plain" data-open="settings">Settings</button><button class="plain" data-open="times">Best results</button></nav>
     <footer><p><kbd id="help-keys">W A S D</kbd> or arrow keys drive. Gamepads work too.</p>
       <p><a href="/prototype.html">Earlier version</a> <span id="credits"></span></p></footer>
   </main>
@@ -58,8 +60,8 @@
   </div></section>
 
   <section id="times" class="screen panel" aria-labelledby="times-title" hidden><div>
-    <h2 id="times-title">Best times</h2>
-    <div class="tabs"><button data-times="sprint">Sprint</button><button data-times="full">Full route</button></div>
+    <h2 id="times-title">Best results</h2><p id="times-route"></p>
+    <div class="tabs"><button data-times="sprint">Sprint</button><button data-times="full">Full route</button><button data-times="weave">Weave</button><button data-times="life">One life</button></div>
     <h3>Yours, driving alone</h3><table><tbody id="times-own"></tbody></table>
     <h3>Online races on this server</h3><table><tbody id="times-all"></tbody></table>
     <div class="row"><button data-close>Done</button></div>
@@ -74,7 +76,7 @@
       <p id="watchers"></p>
       <p id="lobby-code"></p>
       <div class="invite"><input id="invite" readonly aria-label="Invite link"><button type="button" id="copy" class="plain">Copy invite</button></div>
-      <div class="pair"><label class="field">Route<select id="lobby-run"><option value="sprint">Sprint, 8 km</option><option value="full">Full route, 33.3 km</option></select></label>
+      <div class="pair"><label class="field">Route<select id="lobby-run"><option value="sprint">Sprint</option><option value="full">Full route</option><option value="weave">Weave, 3 minutes</option><option value="life">Last car standing</option></select></label>
       <label class="field">Traffic<select id="lobby-traffic"><option value="0.5">Light</option><option value="1">Normal</option><option value="1.5">Heavy</option></select></label></div>
       <div class="pair"><label class="field">Light<select id="lobby-light"><option value="day">Midday</option><option value="evening">Evening</option><option value="sunset">Sunset</option><option value="overcast">Overcast</option><option value="night">Night</option></select></label>
       <label class="field">Weather<select id="lobby-weather"><option value="clear">Dry</option><option value="rain">Rain</option><option value="fog">Fog</option></select></label></div>
@@ -90,6 +92,7 @@
     <div id="link" data-bars="0"><i></i><i></i><i></i><i></i><span id="link-text"></span></div>
     <div class="top"><div class="clock"><em id="place"></em><b id="time">0:00.0</b><span id="remaining"></span></div><div class="track"><i id="progress"></i></div><div class="next" id="next"></div></div>
     <div id="notice" class="notice" role="status"></div>
+    <div id="score" class="score" hidden><b id="points">0</b><em id="chain"></em><i id="gain"></i></div>
     <div id="count" class="count" aria-live="assertive"></div>
     <div class="limit" id="limit"></div>
     <div class="damage" id="damage" aria-label="Car condition"><svg viewBox="0 0 60 110"><path id="d-front" d="M14 26 Q30 4 46 26 L43 38 Q30 32 17 38Z"/><path id="d-left" d="M12 30 L16 42 L16 78 L12 88 Q8 60 12 30Z"/><path id="d-right" d="M48 30 L44 42 L44 78 L48 88 Q52 60 48 30Z"/><path id="d-rear" d="M17 80 Q30 86 43 80 L46 94 Q30 106 14 94Z"/><path id="d-engine" d="M21 42 h18 v32 h-18z"/></svg><span id="d-text"></span></div>

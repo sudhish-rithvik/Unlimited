@@ -3,6 +3,9 @@ import { Road, VERGE, type Frame, type Projection } from './road.ts'
 
 export const COVER = { grass: 0, crop: 1, forest: 2, built: 3, water: 4, bare: 5 } as const
 
+/** Cells along one side of a stored block of heights; land cover has twice as many. */
+const BLOCK = 64, SHIFT = 6, MASK = 63
+
 async function inflate(data: ArrayBuffer) {
   const stream = new Blob([data]).stream().pipeThrough(new DecompressionStream('deflate-raw'))
   return new Uint8Array(await new Response(stream).arrayBuffer())
@@ -11,43 +14,68 @@ async function inflate(data: ArrayBuffer) {
 /** Ground elevation and land cover for a route, shaped so that the road sits in cuttings and on embankments. */
 export class Terrain {
   readonly road: Road
-  private readonly heights: Float32Array
+  // Only blocks near the road are stored in full. `block` gives their place, or -1 where just the averages are known.
+  private readonly block: Int32Array
+  private readonly wide: number
+  private readonly high: number
+  private readonly far: Uint16Array
+  private readonly farCover: Uint8Array
+  /** Centimetres. */
+  private readonly heights: Uint16Array
   private readonly cover: Uint8Array
 
-  private constructor(road: Road, heights: Float32Array, cover: Uint8Array) {
-    this.road = road; this.heights = heights; this.cover = cover
+  private constructor(road: Road, bytes: Uint8Array) {
+    this.road = road
+    const g = road.data.terrain, blocks = (this.wide = Math.ceil(g.w / BLOCK)) * (this.high = Math.ceil(g.h / BLOCK))
+    this.block = new Int32Array(blocks)
+    let count = 0, at = blocks
+    for (let i = 0; i < blocks; i++) this.block[i] = bytes[i] ? count++ : -1
+    const size = BLOCK * BLOCK, cells = count * size
+    if (bytes.length !== blocks * 4 + cells * 6) throw new Error('Terrain package does not match the route file.')
+    this.farCover = bytes.subarray(at, at += blocks)
+    this.far = new Uint16Array(blocks); for (let i = 0; i < blocks; i++) this.far[i] = bytes[at + i] + bytes[at + blocks + i] * 256
+    at += blocks * 2
+    this.heights = new Uint16Array(cells)
+    // Every row of a block starts anew and holds differences.
+    for (let i = 0, value = 0; i < cells; i++) { if (i % BLOCK === 0) value = 0; value = (value + bytes[at + i] + bytes[at + cells + i] * 256) & 65535; this.heights[i] = value }
+    this.cover = bytes.slice(at + cells * 2)
   }
 
   static async load(road: Road, packed: ArrayBuffer) {
-    const bytes = await inflate(packed)
-    const g = road.data.terrain, c = road.data.cover, cells = g.w * g.h
-    if (bytes.length !== cells * 2 + c.w * c.h) throw new Error('Terrain package does not match the route file.')
-    const heights = new Float32Array(cells)
-    for (let j = 0, i = 0; j < g.h; j++) {
-      let value = 0
-      for (let k = 0; k < g.w; k++, i++) {
-        value = (value + bytes[i] + bytes[cells + i] * 256) & 65535
-        heights[i] = value / 100
-      }
-    }
-    return new Terrain(road, heights, bytes.subarray(cells * 2))
+    return new Terrain(road, await inflate(packed))
+  }
+
+  private heightCell(i: number, j: number) {
+    const b = this.block[(j >> SHIFT) * this.wide + (i >> SHIFT)]
+    return b < 0 ? this.distant(i, j) : this.heights[(b << SHIFT * 2) + ((j & MASK) << SHIFT) + (i & MASK)] / 100
+  }
+
+  /** Smooth ground through the averages of the blocks. */
+  private distant(i: number, j: number) {
+    const u = clamp(i / BLOCK - 0.5, 0, this.wide - 1.001), v = clamp(j / BLOCK - 0.5, 0, this.high - 1.001), a = Math.floor(u), b = Math.floor(v), p = b * this.wide + a, h = this.far
+    return lerp(lerp(h[p], h[p + 1], u - a), lerp(h[p + this.wide], h[p + this.wide + 1], u - a), v - b) / 100
+  }
+
+  private coverCell(i: number, j: number) {
+    const p = (j >> SHIFT + 1) * this.wide + (i >> SHIFT + 1), b = this.block[p]
+    return b < 0 ? this.farCover[p] : this.cover[(b << SHIFT * 2 + 2) + ((j & MASK * 2 + 1) << SHIFT + 1) + (i & MASK * 2 + 1)]
   }
 
   /** Elevation data, interpolated. */
   natural(x: number, z: number) {
-    const g = this.road.data.terrain, a = this.heights
+    const g = this.road.data.terrain
     const u = clamp((x - g.x) / g.cell - 0.5, 0, g.w - 1.001), v = clamp((z - g.z) / g.cell - 0.5, 0, g.h - 1.001)
-    const i = Math.floor(u), j = Math.floor(v), p = j * g.w + i
+    const i = Math.floor(u), j = Math.floor(v)
     // A smooth weight hides the 16 m grid without another filter pass.
     let s = u - i, t = v - j
     s = lerp(s, s * s * (3 - 2 * s), 0.5); t = lerp(t, t * t * (3 - 2 * t), 0.5)
-    return lerp(lerp(a[p], a[p + 1], s), lerp(a[p + g.w], a[p + g.w + 1], s), t)
+    return lerp(lerp(this.heightCell(i, j), this.heightCell(i + 1, j), s), lerp(this.heightCell(i, j + 1), this.heightCell(i + 1, j + 1), s), t)
   }
 
   coverAt(x: number, z: number) {
     const g = this.road.data.cover
     const i = clamp(Math.floor((x - g.x) / g.cell), 0, g.w - 1), j = clamp(Math.floor((z - g.z) / g.cell), 0, g.h - 1)
-    return this.cover[j * g.w + i]
+    return this.coverCell(i, j)
   }
 
   /** Share of one class around a point, sampled between the 8 m cells so that borders are soft. */
@@ -55,8 +83,8 @@ export class Terrain {
     const g = this.road.data.cover
     const u = (x - g.x) / g.cell - 0.5, v = (z - g.z) / g.cell - 0.5
     const i = clamp(Math.floor(u), 0, g.w - 2), j = clamp(Math.floor(v), 0, g.h - 2)
-    const s = clamp(u - i, 0, 1), t = clamp(v - j, 0, 1), p = j * g.w + i, c = this.cover
-    return lerp(lerp(+(c[p] === kind), +(c[p + 1] === kind), s), lerp(+(c[p + g.w] === kind), +(c[p + g.w + 1] === kind), s), t)
+    const s = clamp(u - i, 0, 1), t = clamp(v - j, 0, 1)
+    return lerp(lerp(+(this.coverCell(i, j) === kind), +(this.coverCell(i + 1, j) === kind), s), lerp(+(this.coverCell(i, j + 1) === kind), +(this.coverCell(i + 1, j + 1) === kind), s), t)
   }
 
   /** Finished ground height next to and away from the road (not the pavement itself). */

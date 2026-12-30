@@ -1,6 +1,8 @@
 import { clamp, lerp, wrapAngle } from '../shared/math.ts'
 import { Driver } from '../shared/driver.ts'
-import { bodyOf, RUNS as ROUTES, type Hit } from '../shared/session.ts'
+import { Weave, WEAVE } from '../shared/weave.ts'
+import { LIFE, span, type Run as Race } from '../shared/routes.ts'
+import { bodyOf, type Hit } from '../shared/session.ts'
 import { Road } from '../shared/road.ts'
 import { Terrain } from '../shared/terrain.ts'
 import { Traffic, KINDS } from '../shared/traffic.ts'
@@ -23,10 +25,9 @@ import { TerrainMesh } from './terrainmesh.ts'
 import { TrafficView } from './trafficView.ts'
 import { Trees } from './trees.ts'
 
-export type Settings = { paint: keyof typeof PAINTS; sky: SkyName; traffic: number; quality: Quality; steering: number; automatic: boolean; abs: boolean; tc: boolean; esc: boolean; volume: number; keys: Record<Bindable, string>; weather: Weather }
-export type Run = 'sprint' | 'full' | 'free'
-export type Result = { finished: boolean; time: number; distance: number; top: number; hits: number; cause: string }
-const RUNS: Record<Run, [number, number]> = { ...ROUTES, free: ROUTES.full }
+export type Settings = { paint: keyof typeof PAINTS; sky: SkyName; traffic: number; quality: Quality; steering: number; automatic: boolean; abs: boolean; tc: boolean; esc: boolean; volume: number; keys: Record<Bindable, string>; weather: Weather; route: string }
+export type Run = Race | 'free'
+export type Result = { score: number; passes: number; chain: number; finished: boolean; time: number; distance: number; top: number; hits: number; cause: string }
 
 type Phase = 'menu' | 'countdown' | 'driving' | 'paused' | 'over'
 
@@ -75,10 +76,10 @@ export class Game {
   private scale: number
   private readonly parts: { roadMesh: RoadMesh; tiles: TerrainMesh; side: Roadside; trees: Trees; view: TrafficView; hero: HeroCar }
 
-  static async create(canvas: HTMLCanvasElement, settings: Settings, webgl: boolean, progress: (share: number, text: string) => void) {
+  static async create(route: string, canvas: HTMLCanvasElement, settings: Settings, webgl: boolean, progress: (share: number, text: string) => void) {
     const get = async (url: string) => { const r = await fetch(url); if (!r.ok) throw new Error(`Could not load ${url} (${r.status}).`); return r }
     progress(0.05, 'Loading the map')
-    const [data, packed] = await Promise.all([get('/routes/a9.json').then(r => r.json()), get('/routes/a9.bin').then(r => r.arrayBuffer())])
+    const [data, packed] = await Promise.all([get(`/routes/${route}.json`).then(r => r.json()), get(`/routes/${route}.bin`).then(r => r.arrayBuffer())])
     const road = new Road(data), terrain = await Terrain.load(road, packed)
     progress(0.3, 'Starting the graphics')
     const stage = await Stage.create(canvas, settings.quality, webgl)
@@ -142,7 +143,7 @@ export class Game {
   }
 
   start(run: Run, at?: number) {
-    const [from, to] = RUNS[run]
+    const [from, to] = span(this.road, run === 'free' ? 'full' : run)
     this.run = run; this.from = at ?? from; this.to = to
     this.v = createVehicle(this.spec, this.terrain, this.from, this.road.laneCentre(Math.round(this.road.lanes(this.from)) - 1))
     this.v.damage = noDamage()
@@ -151,6 +152,7 @@ export class Game {
     this.before = this.now = poseOf(this.v, 0)
     this.clock = 0; this.top = 0; this.hits = 0; this.overAt = 0; this.started = this.from; this.carry = 0
     this.rig.view = 'chase'; this.rig.reset(); this.parts.hero.wear.repair()
+    this.weave = new Weave(); this.points = 0
     this.phase = 'countdown'; this.count = run === 'free' ? 0.01 : 3.6
     this.input.active = true
   }
@@ -184,6 +186,8 @@ export class Game {
     const delta = impact.force / this.spec.mass
     if (delta > 0.4) {
       this.hits++
+      if (delta > 1) this.weave.hit()
+      if (this.run === 'life' && !this.online && delta > LIFE.contact && !this.v.eliminated && this.phase === 'driving') { this.v.eliminated = true; this.overAt = this.time + 2.2; this.hud.notice('Contact. That was your life.') }
       this.audio.impact(delta / 9); this.input.rumble(delta / 8); this.rig.kick(delta / 5)
       const y = this.v.y + 0.1
       this.effects.spark(impact.x, y, impact.z, this.v.vx, this.v.vz, delta * 7)
@@ -193,6 +197,16 @@ export class Game {
       this.v.eliminated = true; this.overAt = this.time + 3.2
       this.hud.notice('Crash. The car is out.')
     }
+  }
+
+  private weave = new Weave()
+  private points = 0
+  /** Points shown on the display. Online the server counts, alone this browser does. */
+  private score(): { points: number; chain: number } | undefined {
+    if (this.run !== 'weave') return undefined
+    const { online } = this
+    if (!online) return this.weave
+    return this.watching >= 0 ? online.others.get(this.watching) : online
   }
 
   private dentAt = 0
@@ -206,7 +220,7 @@ export class Game {
 
   /** Takes a seat at the start of an online race. */
   startOnline(online: Online, lobby: Lobby) {
-    const [from, to] = RUNS[lobby.run]
+    const [from, to] = span(this.road, lobby.run)
     this.online = online; this.run = lobby.run; this.from = this.started = from; this.to = to
     this.v = createVehicle(this.spec, this.terrain, from, this.road.laneCentre(1)); this.traffic.cars.length = 0
     this.before = this.now = poseOf(this.v, 0)
@@ -347,14 +361,18 @@ export class Game {
     if (parked) { v.damage = noDamage(); v.eliminated = false; if (v.s > this.road.length - 500) this.v = createVehicle(this.spec, this.terrain, 900, this.road.laneCentre(1)) }
     if (this.phase === 'driving') {
       if (!v.eliminated) this.clock += TICK
+      if (this.run === 'weave' && !v.eliminated) {
+        this.weave.step({ s: v.s, d: v.d, speed, length: this.spec.length, width: this.spec.width }, this.traffic, TICK)
+        if (this.clock >= WEAVE.time) return this.finish(true, '')
+      }
       if (this.run !== 'free' && v.s >= this.to && !v.eliminated) this.finish(true, '')
-      else if (this.overAt && this.time > this.overAt) this.finish(false, 'Heavy crash')
+      else if (this.overAt && this.time > this.overAt) this.finish(false, this.run === 'life' ? 'Contact' : 'Heavy crash')
     }
   }
 
   private finish(finished: boolean, cause: string) {
     this.phase = 'over'; this.input.active = false
-    this.onOver({ finished, time: this.clock, distance: Math.max(0, this.v.s - this.started), top: this.top, hits: this.hits, cause })
+    this.onOver({ score: this.run === 'weave' ? this.weave.points : Math.round(Math.max(0, this.v.s - this.started)), passes: this.weave.close, chain: this.weave.best, finished, time: this.clock, distance: Math.max(0, this.v.s - this.started), top: this.top, hits: this.hits, cause })
   }
 
   private readonly driver = new Driver()
@@ -408,6 +426,7 @@ export class Game {
     const n = this.busy ? 6 : 1
     const a = parts.roadMesh.update(at, n), b = parts.tiles.update(eye.x, eye.z, n * 2), c = parts.side.update(at, n), d = parts.trees.update(eye.x, eye.z, this.rig.heading, n * 2)
     this.busy = a || b || c || d
+    if (this.phase !== 'menu') this.hud.tally(this.run, this.score(), WEAVE.time - this.clock)
     if (this.phase !== 'menu') this.hud.update(this.spec, this.road, { speed: p.speed, rpm: p.rpm, gear: p.gear, s: at, damage: seen?.damage ?? this.v.damage, out: seen?.out ?? this.v.eliminated }, this.clock, this.started, this.to, this.run !== 'free', this.online ? [...this.online.others.values()].filter(o => !o.left && o.index !== this.watching) : [])
     if (this.online && this.phase !== 'menu') this.rank(this.online)
     this.sound(p, inside, live)
@@ -422,11 +441,11 @@ export class Game {
       const o = online.others.get(i), me = i === online.index
       const s = me ? this.v.s : o?.s ?? p.s, out = me ? this.v.eliminated : o?.out ?? p.out, done = me ? online.finished : o?.finished ?? p.finish > 0
       if (done && !this.finishers.includes(i)) this.finishers.push(i)
-      return { i, name: p.name, me, s, out, done, left: p.left || o?.left }
-    }).sort((a, b) => a.done || b.done ? (a.done ? this.finishers.indexOf(a.i) : 99) - (b.done ? this.finishers.indexOf(b.i) : 99) : b.s - a.s)
+      return { i, name: p.name, me, s, out, done, left: p.left || o?.left, points: me ? online.points : o?.points ?? p.points }
+    }).sort((a, b) => this.run === 'weave' ? b.points - a.points : a.done || b.done ? (a.done ? this.finishers.indexOf(a.i) : 99) - (b.done ? this.finishers.indexOf(b.i) : 99) : b.s - a.s)
     this.order = rows.map(r => r.i)
     this.hud.online(rows.findIndex(r => r.me) + 1, rows.length, online.ping)
-    this.hud.standings(rows.map(r => ({ index: r.i, name: r.name, me: r.me, seen: r.i === this.watching, note: r.done ? 'Finished' : r.left ? 'Left' : r.out ? 'Out' : r === rows[0] ? '' : `+${Math.round(Math.max(0, Math.min(rows[0].s, this.to) - r.s))} m` })), this.spectating)
+    this.hud.standings(rows.map(r => ({ index: r.i, name: r.name, me: r.me, seen: r.i === this.watching, note: this.run === 'weave' ? `${r.points}${r.out ? ', out' : ''}` : r.done ? 'Finished' : r.left ? 'Left' : r.out ? 'Out' : r === rows[0] ? '' : `+${Math.round(Math.max(0, Math.min(rows[0].s, this.to) - r.s))} m` })), this.spectating)
   }
   private finishers: number[] = []
   private order: number[] = []

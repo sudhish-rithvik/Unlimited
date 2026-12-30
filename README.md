@@ -1,8 +1,16 @@
 # Unlimited
 
-A browser racing game on the German Autobahn. The first route is the northbound A9 from München to Nürnberg: 33.3 km of road built from OpenStreetMap, elevation and land-cover data, compressed from 148.6 km.
+A browser racing game on the German Autobahn. Five routes are built from OpenStreetMap, elevation and land-cover data:
 
-Drive alone, or race up to eight friends over an invite link. The earlier version of the game is still at `/prototype.html`.
+| Route | In the game | Real motorway |
+| --- | --- | --- |
+| A9 München to Nürnberg | 33.3 km | 148.6 km |
+| A8 München to Stuttgart | 45.6 km | 203.9 km |
+| A3 Frankfurt to Köln | 37.6 km | 168.3 km |
+| A13 Berlin to Dresden | 34.4 km | 152.6 km |
+| A1 Hamburg to Bremen | 23.6 km | 104.4 km |
+
+Drive against the clock, weave through traffic for points, or see how far one life lasts. Drive alone, or race up to eight friends over an invite link. The earlier version of the game is still at `/prototype.html`.
 
 ## Run
 

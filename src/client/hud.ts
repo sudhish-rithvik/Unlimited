@@ -22,11 +22,11 @@ export class Hud {
     if (this.frame++ % 2) return
     if (this.frame % 6 === 1) this.navigate(road, shown.s, others)
     this.gauge(shown, spec)
-    this.text('time', timed ? clock(time) : 'Free drive')
+    this.text('time', this.goal || (timed ? clock(time) : 'Free drive'))
     const { s } = shown, left = Math.max(0, to - s)
-    this.text('remaining', timed ? `${(left / 1000).toFixed(1)} km to go` : `km ${(s / 1000).toFixed(1)}`)
+    this.text('remaining', this.goal ? 'left' : timed ? `${(left / 1000).toFixed(1)} km to go` : `km ${(s / 1000).toFixed(1)}`)
     $('progress').style.width = `${Math.min(100, Math.max(0, (s - from) / (to - from) * 100))}%`
-    $('progress').parentElement!.style.visibility = timed ? '' : 'hidden'
+    $('progress').parentElement!.style.visibility = timed && !this.goal ? '' : 'hidden'
     const exit = road.data.exits.find(e => !e.kind && e.s > s)
     const key = exit ? `${exit.name}/${Math.round((exit.s - s) / 100)}` : ''
     if (this.shown.next !== key) {
@@ -36,6 +36,18 @@ export class Hud {
     }
     const limit = road.limit(s); this.text('limit', limit ? String(limit) : '')
     this.condition(shown.damage, shown.out)
+  }
+
+  private last = 0
+  private goal = ''
+  /** Points and multiplier of a weaving run; other runs hide them. Every close pass is shown for a moment. */
+  tally(run: string, score: { points: number; chain: number } | undefined, left: number) {
+    this.goal = run === 'weave' ? clock(Math.max(0, left)) : ''
+    if (!score) { if (!$('score').hidden) $('score').hidden = true; this.last = 0; return }
+    $('score').hidden = false
+    this.text('points', score.points.toLocaleString('de-DE')); this.text('chain', score.chain > 1 ? `×${score.chain}` : '')
+    if (score.points > this.last) { const g = $('gain'); g.textContent = `+${score.points - this.last}`; g.classList.remove('on'); void g.offsetWidth; g.classList.add('on') }
+    this.last = score.points
   }
 
   private readonly map = ($<HTMLCanvasElement>('map')).getContext('2d')!
@@ -105,16 +117,25 @@ export class Hud {
   }
 }
 
-/** Route outline for the menu, west to east along the longer side. */
+/** Route outline for the menu, turned so that the drive goes from left to right. */
 export function drawRoute(canvas: HTMLCanvasElement, road: Road) {
-  const g = canvas.getContext('2d')!, { x, z, y } = road.data, w = canvas.width, h = canvas.height
-  g.clearRect(0, 0, w, h)
-  // The route runs south to north; turned a quarter it fits a wide strip.
-  const x0 = Math.min(...x), x1 = Math.max(...x), z1 = Math.max(...z), k = Math.min((w - 40) / z1, (h - 50) / (x1 - x0))
-  const px = (i: number) => 20 + z[i] * k, py = (i: number) => 25 + (x[i] - x0) * k
-  g.lineJoin = g.lineCap = 'round'
-  for (const [width, colour] of [[9, 'rgba(0,0,0,.45)'], [4, '#ffb21a']] as const) { g.lineWidth = width; g.strokeStyle = colour; g.beginPath(); for (let i = 0; i < x.length; i += 8) g.lineTo(px(i), py(i)); g.stroke() }
-  g.fillStyle = '#fff'; for (const i of [0, x.length - 1]) { g.beginPath(); g.arc(px(i), py(i), 6, 0, 7); g.fill() }
-  g.font = '500 17px "DIN Alternate","Bahnschrift",sans-serif'; g.fillStyle = '#e4e7e9'
-  for (const e of road.data.exits) if (/Ingolstadt-Süd|Pfaffenhofen|Greding$/.test(e.name)) { const i = Math.round(e.s / 10); g.beginPath(); g.arc(px(i), py(i), 3.5, 0, 7); g.fill(); g.textAlign = 'right'; g.fillText(e.name.replace('-Süd', ''), px(i) - 6, py(i) - 16) }
+  const g = canvas.getContext('2d')!, { data } = road, w = canvas.width, h = canvas.height, n = data.x.length - 1
+  const turn = Math.atan2(data.z[n] - data.z[0], data.x[n] - data.x[0]), c = Math.cos(turn), q = Math.sin(turn)
+  const u = data.x.map((x, i) => x * c + data.z[i] * q), v = data.x.map((x, i) => x * q - data.z[i] * c)
+  const u0 = Math.min(...u), u1 = Math.max(...u), v0 = Math.min(...v), v1 = Math.max(...v), k = Math.min((w - 60) / (u1 - u0), (h - 64) / Math.max(1, v1 - v0))
+  const px = (i: number) => w / 2 + (u[i] - (u0 + u1) / 2) * k, py = (i: number) => h / 2 + (v[i] - (v0 + v1) / 2) * k
+  g.clearRect(0, 0, w, h); g.lineJoin = g.lineCap = 'round'
+  for (const [width, colour] of [[9, 'rgba(0,0,0,.45)'], [4, '#ffb21a']] as const) { g.lineWidth = width; g.strokeStyle = colour; g.beginPath(); for (let i = 0; i <= n; i += 8) g.lineTo(px(i), py(i)); g.lineTo(px(n), py(n)); g.stroke() }
+  g.font = '500 17px "DIN Alternate","Bahnschrift",sans-serif'; g.textBaseline = 'middle'
+  let free = -Infinity
+  const mark = (i: number, name: string, r: number) => {
+    const x = px(i), y = py(i); g.fillStyle = '#fff'; g.beginPath(); g.arc(x, y, r, 0, 7); g.fill()
+    if (!name) return
+    // Names stand on the emptier side and are left out where they would touch the one before.
+    const half = g.measureText(name).width / 2, at = Math.max(half + 4, Math.min(w - half - 4, x)); if (at - half < free) return
+    free = at + half + 8; g.textAlign = 'center'; g.fillStyle = '#e4e7e9'; g.shadowColor = 'rgba(0,0,0,.8)'; g.shadowBlur = 4
+    g.fillText(name, at, y > h / 2 ? y - 26 : y + 26); g.shadowBlur = 0
+  }
+  mark(0, '', 6); mark(n, '', 6)
+  for (const t of data.towns) mark(Math.round(t.s / data.step), t.name, 3.5)
 }

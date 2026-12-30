@@ -1,15 +1,16 @@
 import { Client, type Room } from '@colyseus/sdk'
 import { lerp, wrapAngle } from '../shared/math.ts'
-import { stepPlayer, unpackCar, unpackOther, unpackState, type Hit, type Other, type Run } from '../shared/session.ts'
+import { stepPlayer, unpackCar, unpackOther, unpackState, type Hit, type Other } from '../shared/session.ts'
+import type { Run } from '../shared/routes.ts'
 import { WEATHER, type Light, type Weather } from '../shared/weather.ts'
 import type { Terrain } from '../shared/terrain.ts'
 import type { Traffic } from '../shared/traffic.ts'
 import { TICK, type Assists, type CarSpec, type Controls, type Impact, type VehicleState } from '../shared/vehicle.ts'
 
-export type Seat = { id: string; name: string; paint: string; ready: boolean; connected: boolean; left: boolean; finish: number; out: boolean; s: number; top: number; hits: number }
+export type Seat = { id: string; name: string; paint: string; ready: boolean; connected: boolean; left: boolean; finish: number; out: boolean; s: number; top: number; hits: number; points: number }
 export type Lobby = { phase: 'lobby' | 'countdown' | 'race' | 'results'; host: string; run: Run; density: number; weather: Weather; light: Light; order: number[]; watchers: string[]; players: Seat[] }
 export type Me = { name: string; paint: string; automatic: boolean; steering: number; abs: boolean; tc: boolean; esc: boolean }
-type Snapshot = [tick: number, phase: 0 | 1 | 2, time: number, ack: number, own: number[], penalty: number, others: number[][], hits: Hit[]]
+type Snapshot = [tick: number, phase: 0 | 1 | 2, time: number, ack: number, own: number[], penalty: number, others: number[][], hits: Hit[], points?: number, chain?: number]
 
 export const endpoint = (import.meta.env.VITE_RACE_SERVER as string | undefined) || (import.meta.env.DEV ? `${location.protocol}//${location.hostname}:3000` : location.origin)
 
@@ -23,6 +24,9 @@ export class Online {
   phase: 0 | 1 | 2 = 0
   time = 0
   penalty = 0
+  /** Own points and multiplier in a weaving race, counted by the server. */
+  points = 0
+  chain = 1
   others = new Map<number, Other & { at: number }>()
   /** Estimated server tick at which the latest input will be used. */
   now = 0
@@ -48,7 +52,7 @@ export class Online {
 
   static async open(terrain: Terrain, spec: CarSpec, me: Me & { watch?: boolean }, id?: string) {
     const client = new Client(endpoint)
-    return new Online(terrain, spec, await (id ? client.joinById(id, me) : client.create('race', me)))
+    return new Online(terrain, spec, await (id ? client.joinById(id, me) : client.create('race', { ...me, route: terrain.road.data.key })))
   }
 
   private constructor(terrain: Terrain, spec: CarSpec, room: Room) {
@@ -87,6 +91,7 @@ export class Online {
       const target = phase === 1 && ack ? tick + this.seq - ack : tick + 2
       this.now = Math.abs(target - this.now) > 30 || was !== phase ? target : this.now + (target - this.now) * 0.1
       this.time = time + (this.now - tick) * TICK * +(phase !== 2)
+      this.points = s[8] ?? 0; this.chain = s[9] ?? 1
       if (own.length) v = this.settle(v, own, ack, assists)
       for (const a of others) { const o = unpackOther(a); this.others.set(o.index, { ...o, at: tick }) }
     }

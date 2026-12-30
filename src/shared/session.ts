@@ -1,11 +1,11 @@
 import type { Road } from './road.ts'
 import type { Terrain } from './terrain.ts'
+import { Weave, WEAVE } from './weave.ts'
+import { LIFE, span, type Run } from './routes.ts'
 import { WEATHER, type Light, type Weather } from './weather.ts'
 import { KINDS, Traffic, type Kind, type TrafficCar } from './traffic.ts'
 import { applyDamage, CARS, collideBodies, collideRails, createVehicle, defaultAssists, forwardSpeed, idleControls, noDamage, speedOf, stepVehicle, TICK, type Assists, type Body, type CarSpec, type Controls, type Damage, type Impact, type VehicleState } from './vehicle.ts'
 
-export type Run = 'sprint' | 'full'
-export const RUNS: Record<Run, [number, number]> = { sprint: [6900, 14900], full: [300, 33250] }
 export const SEATS = 8
 export type Phase = 'lobby' | 'countdown' | 'race' | 'results'
 
@@ -28,7 +28,7 @@ export type Player = {
   v: VehicleState; assists: Assists
   queue: { seq: number; controls: Controls }[]; ack: number; credit: number; waiting: number
   /** Race time at the finish, or 0. */
-  finish: number; penalty: number; top: number; hits: number; watch: number
+  finish: number; penalty: number; top: number; hits: number; watch: number; weave: Weave
 }
 /** A contact to show and hear: who, where on the car (right, forward) and the speed lost. */
 export type Hit = [player: number, x: number, z: number, delta: number, rail: 0 | 1]
@@ -53,10 +53,12 @@ export class Session {
 
   constructor(terrain: Terrain) { this.terrain = terrain; this.road = terrain.road; this.traffic = new Traffic(this.road, 1, 13) }
 
+  get span() { return span(this.road, this.run) }
+
   add(id: string, name: string, paint: string) {
     const p: Player = {
-      id, name, paint, ready: false, connected: true, left: false, v: createVehicle(this.spec, this.terrain, RUNS[this.run][0], this.road.laneCentre(1)), assists: defaultAssists(),
-      queue: [], ack: 0, credit: 0, waiting: 0, finish: 0, penalty: 0, top: 0, hits: 0, watch: -1,
+      id, name, paint, ready: false, connected: true, left: false, v: createVehicle(this.spec, this.terrain, this.span[0], this.road.laneCentre(1)), assists: defaultAssists(),
+      queue: [], ack: 0, credit: 0, waiting: 0, finish: 0, penalty: 0, top: 0, hits: 0, watch: -1, weave: new Weave(),
     }
     this.players.push(p)
     return p
@@ -64,13 +66,13 @@ export class Session {
 
   start(seed: number) {
     this.players = this.players.filter(p => !p.left)
-    const [from] = RUNS[this.run], lanes = Math.round(this.road.lanes(from))
+    const [from] = this.span, lanes = Math.round(this.road.lanes(from))
     this.traffic = new Traffic(this.road, seed, 13 * this.density)
     this.traffic.pace = WEATHER[this.weather].pace
     this.traffic.populate(from, 110)
     this.players.forEach((p, i) => {
       p.v = createVehicle(this.spec, this.terrain, from + 32 - Math.floor(i / 2) * 9, this.road.laneCentre(Math.max(0, lanes - 1 - i % 2)))
-      Object.assign(p, { queue: [], ack: 0, credit: 0, waiting: 0, finish: 0, penalty: 0, top: 0, hits: 0, watch: -1, ready: false })
+      Object.assign(p, { queue: [], ack: 0, credit: 0, waiting: 0, finish: 0, penalty: 0, top: 0, hits: 0, watch: -1, ready: false, weave: new Weave() })
     })
     this.phase = 'countdown'; this.time = -3.6; this.firstFinish = 0; this.hits = []
   }
@@ -113,11 +115,22 @@ export class Session {
       this.struck(present[j], { ...impact, angle: Math.atan2(dx * cos - dz * sin, dx * sin + dz * cos) })
     }
     present.forEach((p, i) => {
-      const { v } = p, b = bodies[i], end = RUNS[this.run][1]
+      const { v } = p, b = bodies[i], end = this.span[1]
       v.x = b.x; v.z = b.z; v.vx = b.vx; v.vz = b.vz; v.yawRate = b.yawRate
       p.top = Math.max(p.top, speedOf(v))
+      if (this.run === 'weave' && !p.finish && !v.eliminated) {
+        const f = this.road.frame(v.s)
+        p.weave.step({ s: v.s, d: v.d, speed: v.vx * f.tx + v.vz * f.tz, length: spec.length, width: spec.width }, this.traffic, TICK)
+        if (this.time >= WEAVE.time) p.finish = this.time
+      }
       if (!p.finish && !v.eliminated && v.s >= end) { p.finish = this.time + p.penalty; this.firstFinish ||= this.time }
     })
+    if (this.run === 'life') {
+      const alive = present.filter(p => !p.finish && !p.v.eliminated), lead = Math.max(...alive.map(p => p.v.s))
+      for (const p of alive) if (lead - p.v.s > LIFE.behind) p.v.eliminated = true
+      // The last car on the road wins; alone it is a drive for distance.
+      if (present.length > 1 && present.filter(p => !p.v.eliminated).length === 1) { const last = present.find(p => !p.v.eliminated)!; last.finish ||= this.time; this.phase = 'results' }
+    }
     // Over when nobody is still racing, or 90 seconds after the winner.
     if (!present.some(p => !p.finish && !p.v.eliminated) || this.firstFinish && this.time > this.firstFinish + 90) this.phase = 'results'
   }
@@ -156,6 +169,8 @@ export class Session {
     const delta = impact.force / this.spec.mass, { v } = p
     if (delta < 0.4) return
     p.hits++
+    if (delta > 1) p.weave.hit()
+    if (this.run === 'life' && delta > LIFE.contact && !p.finish) p.v.eliminated = true
     const dx = impact.x - v.x, dz = impact.z - v.z, sin = Math.sin(v.yaw), cos = Math.cos(v.yaw)
     if (this.hits.length < 64) this.hits.push([this.players.indexOf(p), dx * cos - dz * sin, dx * sin + dz * cos, delta, impact.kind === 'rail' ? 1 : 0])
   }
@@ -164,6 +179,7 @@ export class Session {
   ranking() {
     return this.players.map((_, i) => i).sort((a, b) => {
       const p = this.players[a], q = this.players[b]
+      if (this.run === 'weave') return q.weave.points - p.weave.points || q.v.s - p.v.s
       return p.finish && q.finish ? p.finish - q.finish : p.finish ? -1 : q.finish ? 1 : q.v.s - p.v.s
     })
   }
@@ -192,17 +208,17 @@ export function unpackState(a: number[]): VehicleState {
 }
 
 /** What others need to draw a player's car. */
-export type Other = { index: number; x: number; y: number; z: number; yaw: number; pitch: number; roll: number; vx: number; vz: number; yawRate: number; steer: number; rpm: number; gear: number; brake: number; s: number; d: number; speed: number; out: boolean; finished: boolean; left: boolean; damage: Damage }
+export type Other = { index: number; x: number; y: number; z: number; yaw: number; pitch: number; roll: number; vx: number; vz: number; yawRate: number; steer: number; rpm: number; gear: number; brake: number; s: number; d: number; speed: number; out: boolean; finished: boolean; left: boolean; damage: Damage; points: number; chain: number }
 const round = (n: number, k: number) => Math.round(n * k)
 export function packOther(p: Player, index: number): number[] {
   const { v } = p
   return [index, round(v.x, 1000), round(v.y, 1000), round(v.z, 1000), round(v.yaw, 1e4), round(v.pitch, 1e4), round(v.roll, 1e4), round(v.vx, 100), round(v.vz, 100), round(v.yawRate, 1e3), round(v.steer, 1e3), round(v.rpm, 1), v.gear, round(v.brake, 10), round(v.s, 100), round(v.d, 100), round(forwardSpeed(v), 100), +v.eliminated + 2 * +(p.finish > 0) + 4 * +p.left,
-    ...[v.damage.front, v.damage.rear, v.damage.left, v.damage.right, Math.max(v.damage.engine, v.damage.cooling * 0.7)].map(h => round(h, 100))]
+    ...[v.damage.front, v.damage.rear, v.damage.left, v.damage.right, Math.max(v.damage.engine, v.damage.cooling * 0.7)].map(h => round(h, 100)), p.weave.points, p.weave.chain]
 }
 export const unpackOther = (a: number[]): Other => ({
   index: a[0], x: a[1] / 1000, y: a[2] / 1000, z: a[3] / 1000, yaw: a[4] / 1e4, pitch: a[5] / 1e4, roll: a[6] / 1e4, vx: a[7] / 100, vz: a[8] / 100, yawRate: a[9] / 1e3, steer: a[10] / 1e3,
   rpm: a[11], gear: a[12], brake: a[13] / 10, s: a[14] / 100, d: a[15] / 100, speed: a[16] / 100, out: (a[17] & 1) > 0, finished: (a[17] & 2) > 0, left: (a[17] & 4) > 0,
-  damage: { ...noDamage(), front: a[18] / 100, rear: a[19] / 100, left: a[20] / 100, right: a[21] / 100, engine: a[22] / 100 },
+  damage: { ...noDamage(), front: a[18] / 100, rear: a[19] / 100, left: a[20] / 100, right: a[21] / 100, engine: a[22] / 100 }, points: a[23], chain: a[24],
 })
 
 const KIND = Object.keys(KINDS) as Kind[]

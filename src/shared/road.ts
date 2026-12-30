@@ -14,6 +14,10 @@ export type RouteData = {
   key: string; name: string; ref: string; from: string; to: string; step: number; length: number; realKm: number
   x: number[]; y: number[]; z: number[]; lanes: [number, number][]; limits: [number, number][]
   exits: { s: number; name: string; ref?: string; kind?: string }[]
+  /** Larger towns on the way, for the signs. */
+  towns: { s: number; name: string }[]
+  /** Which motorway each section belongs to. */
+  refs: [number, string][]
   overpasses: { s: number; skew: number; width: number }[]
   terrain: Grid; cover: Grid; attribution: string
 }

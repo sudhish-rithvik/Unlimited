@@ -1,6 +1,7 @@
 import type { CarSpec } from '../shared/vehicle.ts'
 import type { Entry } from '../../server/times.ts'
 import type { Run, Settings } from './game.ts'
+import { board, scored } from '../shared/routes.ts'
 import { PAINTS } from './heroCar.ts'
 import { $, clock } from './hud.ts'
 import { BINDABLE, DEFAULT_KEYS, keyName, type Bindable, type Input } from './input.ts'
@@ -55,32 +56,35 @@ export function keySettings(input: Input, settings: Settings, changed: () => voi
 }
 
 // Own best times stay in this browser. The server's list holds online races only, because it timed those itself.
-type Own = { time: number; top: number; at: string }
+type Own = { time: number; top: number; at: string; score?: number }
 const STORE = 'unlimited.times'
-const read = (): Partial<Record<Run, Own[]>> => { try { return JSON.parse(localStorage.getItem(STORE) ?? '{}') as Partial<Record<Run, Own[]>> } catch { return {} } }
+const read = (): Partial<Record<string, Own[]>> => { try { return JSON.parse(localStorage.getItem(STORE) ?? '{}') as Partial<Record<string, Own[]>> } catch { return {} } }
 
-/** Keeps a finish and returns true if it is the best one so far. */
-export function keepTime(run: Run, time: number, top: number) {
-  const all = read(), list = all[run] ?? [], best = !list.length || time < list[0].time
-  all[run] = [...list, { time, top, at: new Date().toISOString().slice(0, 10) }].sort((a, b) => a.time - b.time).slice(0, 10)
+/** Keeps a result and returns true if it is the best one so far. */
+export function keepResult(route: string, run: Run, r: { time: number; top: number; score: number }) {
+  const all = read(), key = board(route, run), list = all[key] ?? [], before = list[0], points = scored(run)
+  const better = (a: Own, b: Own) => points ? (b.score ?? 0) - (a.score ?? 0) : a.time - b.time
+  const own: Own = { time: r.time, top: r.top, at: new Date().toISOString().slice(0, 10), ...points && { score: r.score } }
+  all[key] = [...list, own].sort(better).slice(0, 10)
   try { localStorage.setItem(STORE, JSON.stringify(all)) } catch { /* storage is optional */ }
-  return best
+  return { best: !before || better(own, before) < 0, before }
 }
-export const bestTime = (run: Run) => read()[run]?.[0]?.time
+/** The figure a run is ranked by. */
+export const result = (run: Run, r: { time: number; score?: number }) => run === 'weave' ? `${(r.score ?? 0).toLocaleString('de-DE')} points` : run === 'life' ? `${((r.score ?? 0) / 1000).toFixed(1)} km` : clock(r.time)
 
 const table = (body: HTMLElement, rows: string[][], empty: string) => {
   if (!rows.length) { const tr = node('tr'), td = node('td', empty); td.colSpan = 4; tr.append(td); body.replaceChildren(tr); return }
   body.replaceChildren(...rows.map((r, i) => { const tr = node('tr'); tr.append(node('td', String(i + 1)), ...r.map(c => node('td', c))); return tr }))
 }
 let asked = 0
-export async function showTimes(run: Run) {
+export async function showTimes(route: string, run: Run) {
   const turn = ++asked
   for (const b of document.querySelectorAll<HTMLElement>('[data-times]')) b.ariaPressed = String(b.dataset.times === run)
-  table($('times-own'), (read()[run] ?? []).map(t => [clock(t.time), `${Math.round(t.top * 3.6)} km/h`, t.at]), 'No finish yet.')
+  table($('times-own'), (read()[board(route, run)] ?? []).map(t => [result(run, t), `${Math.round(t.top * 3.6)} km/h`, t.at]), 'No finish yet.')
   table($('times-all'), [], 'Loading')
   try {
-    const r = await fetch(`${endpoint}/api/times/${run}`); if (!r.ok) throw new Error(String(r.status))
+    const r = await fetch(`${endpoint}/api/times/${route}/${run}`); if (!r.ok) throw new Error(String(r.status))
     const list = await r.json() as Entry[]
-    if (turn === asked) table($('times-all'), list.map(t => [t.name, clock(t.time), `${Math.round(t.top * 3.6)} km/h`]), 'No online finish yet.')
+    if (turn === asked) table($('times-all'), list.map(t => [t.name, result(run, t), `${Math.round(t.top * 3.6)} km/h`]), 'No online finish yet.')
   } catch { if (turn === asked) table($('times-all'), [], 'The race server does not answer.') }
 }

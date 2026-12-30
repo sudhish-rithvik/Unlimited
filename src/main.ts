@@ -3,24 +3,34 @@ import { PAINTS } from './client/heroCar.ts'
 import { Game, type Run, type Settings } from './client/game.ts'
 import { Online, type Lobby } from './client/online.ts'
 import { DEFAULT_KEYS } from './client/input.ts'
-import { bestTime, garage, keepTime, keySettings, showTimes } from './client/panels.ts'
+import { garage, keepResult, keySettings, result, showTimes } from './client/panels.ts'
+import { routeOf, ROUTES } from './shared/routes.ts'
+import { endpoint } from './client/online.ts'
 import { $, clock, drawRoute } from './client/hud.ts'
 
 const query = new URLSearchParams(location.search)
 const STORE = 'unlimited.settings'
-const defaults: Settings = { paint: 'carmine', sky: 'evening', traffic: 1, quality: 'high', steering: 1, automatic: true, abs: true, tc: true, esc: true, volume: 0.7, keys: DEFAULT_KEYS, weather: 'clear' }
+const defaults: Settings = { paint: 'carmine', sky: 'evening', traffic: 1, quality: 'high', steering: 1, automatic: true, abs: true, tc: true, esc: true, volume: 0.7, keys: DEFAULT_KEYS, weather: 'clear', route: 'a9' }
 let saved: Partial<Settings> = {}
 try { saved = JSON.parse(localStorage.getItem(STORE) ?? '{}') as Partial<Settings> } catch { /* first visit or blocked storage */ }
 const settings: Settings = { ...defaults, ...saved, keys: { ...DEFAULT_KEYS, ...saved.keys } }
 if (query.has('q')) settings.quality = query.get('q') as Settings['quality']
 if (query.has('sky')) settings.sky = query.get('sky') as Settings['sky']
 if (query.has('weather')) settings.weather = query.get('weather') as Settings['weather']
+if (routeOf(query.get('route'))) settings.route = query.get('route')!
 const store = () => { try { localStorage.setItem(STORE, JSON.stringify(settings)) } catch { /* storage is optional */ } }
 
 const progress = (share: number, text: string) => { $('load-bar').style.width = `${share * 100}%`; $('load-text').textContent = text }
 
+/** The route a lobby drives on, or undefined if there is no such lobby. */
+async function routeOfRoom(id: string) {
+  try { const r = await fetch(`${endpoint}/api/room/${encodeURIComponent(id)}`); return r.ok ? (await r.json() as { route: string }).route : undefined } catch { return undefined }
+}
+
 async function main() {
-  const game = await Game.create($<HTMLCanvasElement>('view'), settings, query.has('webgl'), progress)
+  // An invited player loads the host's map; the own choice stays as it is.
+  const invited = query.get('room'), route = routeOf(invited && await routeOfRoom(invited)) ?? routeOf(settings.route) ?? ROUTES[0]
+  const game = await Game.create(route.key, $<HTMLCanvasElement>('view'), settings, query.has('webgl'), progress)
   Object.assign(window, { __game: game })
   await new Promise<void>(done => { const wait = () => { if (game.busy || !game.stage.scene.isReady()) setTimeout(wait, 60); else done() }; wait() })
   game.held = false
@@ -30,6 +40,12 @@ async function main() {
   $('gpu').textContent = `Drawn with ${game.stage.gpu}.`
   $('route-facts').textContent = `${(road.length / 1000).toFixed(1)} km, compressed from ${road.data.realKm} km of the real motorway`
   $('credits').textContent = `${road.data.attribution} · Car: "Car Concept" by Eric Chadwick, © 2024 Darmstadt Graphics Group (CC BY 4.0), modified`
+  const pick = $<HTMLSelectElement>('set-route')
+  pick.replaceChildren(...ROUTES.map(r => new Option(`${r.from} to ${r.to}`, r.key, false, r === route)))
+  pick.addEventListener('change', () => { settings.route = pick.value; store(); query.delete('route'); query.delete('room'); location.search = query.toString() })
+  $('route-shield').textContent = route.shield; $('sprint-text').textContent = `${((route.sprint[1] - route.sprint[0]) / 1000).toFixed(0)} km ${route.about}`
+  $('full-text').textContent = `${(road.length / 1000).toFixed(1)} km, ${route.from} to ${route.to}`; $('times-route').textContent = `${route.from} to ${route.to}`
+  $('route-map').ariaLabel = `Map of the route from ${route.from} to ${route.to}`
   drawRoute($<HTMLCanvasElement>('route-map'), road)
 
   const select = (id: string, value: string, change: (v: string) => boolean) => {
@@ -65,13 +81,13 @@ async function main() {
       for (const k of ['set-sky', 'set-weather', 'set-steer', 'set-gears', 'set-abs', 'set-tc', 'set-esc']) $<HTMLSelectElement>(k).disabled = !!online
       $('settings-note').textContent = online ? 'Driving help, light and weather stay as they were in the lobby. Quality can be changed in the main menu.' : running ? 'Quality can be changed in the main menu.' : ''
     }
-    if (id === 'times') void showTimes('sprint')
+    if (id === 'times') void showTimes(route.key, 'sprint')
     if (id) { if (!running) $('menu').hidden = true; $(id).querySelector<HTMLElement>('button, select')?.focus() }
     else if (!running) $('menu').hidden = false
   }
   for (const b of document.querySelectorAll<HTMLElement>('[data-open]')) b.addEventListener('click', () => open(b.dataset.open!))
   for (const b of document.querySelectorAll<HTMLElement>('[data-close]')) b.addEventListener('click', () => open(''))
-  for (const b of document.querySelectorAll<HTMLElement>('[data-times]')) b.addEventListener('click', () => void showTimes(b.dataset.times as Run))
+  for (const b of document.querySelectorAll<HTMLElement>('[data-times]')) b.addEventListener('click', () => void showTimes(route.key, b.dataset.times as Run))
   window.addEventListener('keydown', e => { if (e.code === 'Escape' && document.querySelector('.panel:not([hidden])') && !document.querySelector('.key.wait')) { e.stopImmediatePropagation(); open('') } }, true)
 
   const go = (run: Run) => {
@@ -93,8 +109,12 @@ async function main() {
   $('sheet-menu').addEventListener('click', menu)
   game.onPause = paused => { if (paused) sheet(online ? 'The race goes on' : 'Paused', online && !online.spectator ? 'Your car rolls on without you.' : '', [], 'Continue', () => game.pause()); else $('sheet').hidden = true }
   game.onOver = r => {
-    const before = bestTime(last), record = r.finished && last !== 'free' && keepTime(last, r.time, r.top)
-    sheet(r.finished ? 'Finished' : 'Out of the race', r.finished ? record ? before ? `Your best time, ${(before - r.time).toFixed(1)} s faster than before.` : 'Your first time on this route.' : `Your best time is ${clock(before!)}.` : `${r.cause}. The car could not go on.`, [
+    // Points and distance count after a crash too; a time needs the finish.
+    const points = last === 'weave' || last === 'life', kept = last !== 'free' && (points || r.finished) ? keepResult(route.key, last, r) : undefined
+    const title = last === 'weave' && r.finished ? 'Time is up' : r.finished ? 'Finished' : last === 'life' ? 'Run over' : 'Out of the race'
+    const text = !kept ? `${r.cause}. The car could not go on.` : !kept.before ? 'Your first result on this route.' : kept.best ? points ? `Your best result. Before: ${result(last, kept.before)}.` : `Your best time, ${(kept.before.time - r.time).toFixed(1)} s faster than before.` : `Your best is ${result(last, kept.before)}.`
+    const extra: [string, string][] = last === 'weave' ? [['Points', r.score.toLocaleString('de-DE')], ['Close passes', String(r.passes)], ['Longest chain', `×${r.chain}`]] : []
+    sheet(title, text, [...extra,
     ['Time', clock(r.time)], ['Distance', `${(r.distance / 1000).toFixed(1)} km`], ['Average', `${Math.round(r.distance / Math.max(1, r.time) * 3.6)} km/h`], ['Top speed', `${Math.round(r.top * 3.6)} km/h`], ['Impacts', String(r.hits)],
   ], 'Drive again', () => go(last)) }
 
@@ -130,7 +150,7 @@ async function main() {
     if (!online) return
     const place = l.order.indexOf(online.index) + 1, own = l.players[online.index]
     sheet(own?.finish ? `Place ${place} of ${l.players.length}` : own?.out ? 'Out of the race' : 'Race over', online.hosting ? '' : 'The host can open the lobby again.',
-      l.order.map((i, n) => { const p = l.players[i]; return [`${n + 1}. ${p.name}`, p.finish ? clock(p.finish) : `${p.left ? 'Left' : p.out ? 'Out' : 'Not finished'}, km ${(p.s / 1000).toFixed(1)}`] as [string, string] }),
+      l.order.map((i, n) => { const p = l.players[i]; return [`${n + 1}. ${p.name}`, l.run === 'weave' ? `${p.points.toLocaleString('de-DE')} points` : l.run === 'life' ? `${p.out ? 'Out' : p.left ? 'Left' : 'Last on the road'}, km ${(p.s / 1000).toFixed(1)}` : p.finish ? clock(p.finish) : `${p.left ? 'Left' : p.out ? 'Out' : 'Not finished'}, km ${(p.s / 1000).toFixed(1)}`] as [string, string] }),
       'Back to the lobby', () => online?.send('again'))
     $<HTMLButtonElement>('sheet-main').hidden = !online.hosting
   }
@@ -138,6 +158,9 @@ async function main() {
   const connect = async (watch = false) => {
     mainButton.disabled = true; say('Connecting')
     try { localStorage.setItem(NAME, nameField.value) } catch { /* storage is optional */ }
+    const code = wanted(), theirs = code && !query.has('room') ? await routeOfRoom(code) : undefined
+    // A lobby on another route: load its map, then join by itself.
+    if (theirs && theirs !== route.key) { query.set('room', code); query.set('join', watch ? 'watch' : 'race'); location.search = query.toString(); return }
     try {
       const made = online = await Online.open(game.terrain, game.spec, { ...me(), watch }, wanted() || undefined)
       shown = 'lobby'
@@ -174,7 +197,10 @@ async function main() {
   })
 
   $('menu').hidden = false
-  if (query.has('room')) showLobby()
+  if (query.has('room')) {
+    showLobby(); const how = query.get('join')
+    if (how) { query.delete('join'); history.replaceState(null, '', `${location.pathname}?${query}`); void connect(how === 'watch') }
+  }
   if (query.has('run')) go(query.get('run') as Run)
 }
 

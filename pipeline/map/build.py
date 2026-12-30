@@ -8,7 +8,7 @@ Usage: uv run pipeline/map/build.py a9
 Writes public/routes/<key>.json (road) and public/routes/<key>.bin (terrain and land cover).
 Game axes are metres: x east, y up, z north. See MAP_GENERATION.md for the method.
 """
-import json, math, pathlib, sys, zlib
+import json, math, pathlib, re, sys, zlib
 import numpy as np
 import rasterio
 from scipy import ndimage as nd
@@ -50,6 +50,18 @@ def runs(values, minimum):
         v[a:b] = [v[a - 1] if left >= right and a else v[b] if b < len(v) else v[a - 1]] * (b - a)
 
 
+def head_to_tail(nodes, ways):
+    """Chains the ways of a route relation; one carriageway is one directed path."""
+    starts = {w["nodes"][0]: w for w in ways.values()}
+    ends = {w["nodes"][-1] for w in ways.values()}
+    first = min((w for w in ways.values() if w["nodes"][0] not in ends), key=lambda w: nodes[w["nodes"][0]]["lat"])
+    chain, seen, way = [], set(), first
+    while way and way["id"] not in seen:
+        chain.append(way); seen.add(way["id"]); way = starts.get(way["nodes"][-1])
+    print(f"{len(chain)} of {len(ways)} ways in the main path")
+    return [chain[0]["nodes"][0]] + [n for w in chain for n in w["nodes"][1:]], [w["id"] for w in chain for _ in w["nodes"][1:]]
+
+
 def main(key):
     cfg = json.loads((pathlib.Path(__file__).parent / "routes.json").read_text())[key]
     cache = ROOT / "pipeline/cache" / key
@@ -61,18 +73,13 @@ def main(key):
     elements = read("centerline.json")
     nodes = {e["id"]: e for e in elements if e["type"] == "node"}
     ways = {e["id"]: e for e in elements if e["type"] == "way"}
-    # Chain the ways head to tail; the northbound carriageway is one directed path.
-    starts = {w["nodes"][0]: w for w in ways.values()}
-    ends = {w["nodes"][-1] for w in ways.values()}
-    first = min((w for w in ways.values() if w["nodes"][0] not in ends), key=lambda w: nodes[w["nodes"][0]]["lat"])
-    chain, seen, way = [], set(), first
-    while way and way["id"] not in seen:
-        chain.append(way); seen.add(way["id"]); way = starts.get(way["nodes"][-1])
-    print(f"{len(chain)} of {len(ways)} ways in the main path")
-    ids = [chain[0]["nodes"][0]] + [n for w in chain for n in w["nodes"][1:]]
+    if (cache / "path.json").exists():
+        found = json.loads((cache / "path.json").read_text()); ids, owner = found["ids"], found["ways"]
+    else:
+        ids, owner = head_to_tail(nodes, ways)
     raw = np.array([real(nodes[i]["lat"], nodes[i]["lon"]) for i in ids])
     keep = np.concatenate([[True], np.hypot(*np.diff(raw, axis=0).T) > 0.01])
-    raw = raw[keep]
+    raw = raw[keep]; owner = np.array(owner)[keep[1:]]
     real_s = np.concatenate([[0], np.cumsum(np.hypot(*np.diff(raw, axis=0).T))])
     print(f"real length {real_s[-1] / 1000:.1f} km")
 
@@ -113,9 +120,7 @@ def main(key):
     print(f"road height {y.min():.1f}..{y.max():.1f} m, max grade {np.abs(grade).max() * 100:.1f} %")
 
     # Tags by real distance.
-    bounds = np.concatenate([[0], np.cumsum([np.hypot(*np.diff([real(nodes[i]["lat"], nodes[i]["lon"]) for i in w["nodes"]], axis=0).T).sum() for w in chain])])
-    index = np.clip(np.searchsorted(bounds, rs, "right") - 1, 0, len(chain) - 1)
-    tags = [chain[i]["tags"] for i in index]
+    tags = [ways[owner[i]]["tags"] for i in np.clip(np.searchsorted(real_s, rs, "right") - 1, 0, len(owner) - 1)]
     lanes, edges = runs([min(4, max(2, int(t.get("lanes", 3)))) for t in tags], 60)
     limits, limit_edges = runs([0 if t.get("maxspeed", "none") == "none" else int(t["maxspeed"]) if t["maxspeed"].isdigit() else 0 for t in tags], 40)
 
@@ -128,12 +133,17 @@ def main(key):
     for e in read("junctions.json"):
         s, d = locate(*real(e["lat"], e["lon"]))
         if d < 120 and "name" in e["tags"]:
-            exits.append({"s": s, "name": e["tags"]["name"], "ref": e["tags"].get("ref", "")})
+            exits.append({"s": s, "name": e["tags"]["name"].split(";")[0], "ref": e["tags"].get("ref", ""), **({"kind": "rest_area"} if re.match("Rast|Tank|Autohof", e["tags"]["name"]) else {})})
     for e in read("services.json"):
         c = e.get("center", e); s, d = locate(*real(c["lat"], c["lon"]))
-        if "name" in e["tags"]:
+        # Places named after a company are left out.
+        if "name" in e["tags"] and not re.search("Aral|Shell|Esso|Total|Hoyer|Jet|Star|BP|Agip|Eni|Avia|Orlen|OMV|Euro ?Rast", e["tags"]["name"], re.I):
             exits.append({"s": s, "name": e["tags"]["name"], "kind": e["tags"]["highway"]})
     exits.sort(key=lambda e: e["s"])
+    main_ref = [next((r.strip() for r in t.get("ref", "").split(";") if r.strip() in cfg.get("refs", [cfg["ref"]])), "") for t in tags]
+    for i in range(n): main_ref[i] = main_ref[i] or (main_ref[i - 1] if i else cfg["ref"])
+    main_ref, ref_edges = runs(main_ref, 60)
+    towns = [{"s": locate(*real(lat, lon))[0], "name": name} for name, lat, lon in cfg.get("towns", [])]
 
     bridges = []
     for e in read("overpasses.json"):
@@ -167,30 +177,51 @@ def main(key):
     fine = np.stack([np.interp(np.arange(0, real_s[-1], 15), real_s, raw[:, i]) for i in range(2)], 1)
     mask[((ctop - fine[:, 1]) / ccell).astype(int), ((fine[:, 0] - cleft) / ccell).astype(int)] = True
     strip = nd.binary_dilation(mask, iterations=3) & (cover == 3)
-    _, (iy, ix) = nd.distance_transform_edt(strip, return_indices=True)
-    cover = cover[iy, ix]
+    # Window by window, because long routes have hundreds of millions of cells.
+    source = cover.copy(); pad = 48
+    for a in range(0, cover.shape[0], 1024):
+        for b in range(0, cover.shape[1], 1024):
+            if not strip[a:a + 1024, b:b + 1024].any(): continue
+            a0, b0 = max(0, a - pad), max(0, b - pad); part = strip[a0:a + 1024 + pad, b0:b + 1024 + pad]
+            _, (iy, ix) = nd.distance_transform_edt(part, return_indices=True)
+            cover[a:a + 1024, b:b + 1024] = source[a0:, b0:][iy, ix][a - a0:a - a0 + 1024, b - b0:b - b0 + 1024]
+    del source, strip, mask
 
     out = ROOT / "public/routes"; out.mkdir(parents=True, exist_ok=True)
     grid = np.clip(np.round((ground * vertical - base) * 100), 0, 65535).astype(np.int32)[::-1]  # south first, centimetres
-    cover = cover[::-1]
-    delta = np.diff(grid, axis=1, prepend=0).astype(np.int16).view(np.uint16)
-    planes = np.stack([delta & 255, delta >> 8]).astype(np.uint8)
-    pack = zlib.compressobj(9, zlib.DEFLATED, -15); blob = pack.compress(planes.tobytes() + cover.tobytes()) + pack.flush()
+    cover = cover[::-1]; cover_shape = cover.shape
+    # Blocks of 64 height cells (128 of cover): full detail near the road, averages elsewhere.
+    B = 64; bh, bw = -(-grid.shape[0] // B), -(-grid.shape[1] // B)
+    grid = np.pad(grid, ((0, bh * B - grid.shape[0]), (0, bw * B - grid.shape[1])), mode="edge")
+    cover = cover[:bh * B * 2, :bw * B * 2]
+    cover = np.pad(cover, ((0, bh * B * 2 - cover.shape[0]), (0, bw * B * 2 - cover.shape[1])), mode="edge")
+    blocks = lambda a, n: a.reshape(bh, n, bw, n).swapaxes(1, 2).reshape(bh * bw, n, n)
+    tall, land = blocks(grid, B), blocks(cover, B * 2)
+    near = np.ones((bh, bw), bool)
+    south, reach = top - cell * dem.shape[0], cfg["margin"] / (cell * scale) / B
+    near[np.clip(((fine[:, 1] - south) / cell / B).astype(int), 0, bh - 1), np.clip(((fine[:, 0] - left) / cell / B).astype(int), 0, bw - 1)] = False
+    near = (nd.distance_transform_edt(near) <= reach + 0.5).ravel()
+    mean = np.round(tall.mean((1, 2))).astype(np.uint16)
+    common = np.stack([(land == c).sum((1, 2)) for c in range(6)]).argmax(0).astype(np.uint8)
+    delta = np.diff(tall[near], axis=2, prepend=0).astype(np.int16).view(np.uint16)
+    parts = [near.astype(np.uint8), common, (mean & 255).astype(np.uint8), (mean >> 8).astype(np.uint8), (delta & 255).astype(np.uint8), (delta >> 8).astype(np.uint8), land[near]]
+    print(f"{near.sum()} of {near.size} terrain blocks kept")
+    pack = zlib.compressobj(9, zlib.DEFLATED, -15); blob = b"".join([pack.compress(p.tobytes()) for p in parts]) + pack.flush()
     (out / f"{key}.bin").write_bytes(blob)
-    bottom = top - cell * dem.shape[0]; cbottom = ctop - ccell * cover.shape[0]
+    bottom = top - cell * dem.shape[0]; cbottom = ctop - ccell * cover_shape[0]
     grid_of = lambda l, b, c, shape: {"x": round(l * scale - origin[0], 3), "z": round(b * scale - origin[1], 3), "cell": round(c * scale, 5), "w": shape[1], "h": shape[0]}
     data = {
         "key": key, "name": cfg["name"], "ref": cfg["ref"], "from": cfg["from"], "to": cfg["to"], "step": STEP, "length": (n - 1) * STEP,
         "realKm": round(real_s[-1] / 1000, 1),
         "x": [round(v, 3) for v in p[:, 0] - origin[0]], "z": [round(v, 3) for v in p[:, 1] - origin[1]], "y": [round(v, 3) for v in y],
         "lanes": [[a * STEP, lanes[a]] for a in edges[:-1]], "limits": [[a * STEP, limits[a]] for a in limit_edges[:-1]],
-        "exits": exits, "overpasses": spaced,
-        "terrain": grid_of(left, bottom, cell, dem.shape), "cover": grid_of(cleft, cbottom, ccell, cover.shape),
+        "exits": exits, "towns": towns, "refs": [[a * STEP, main_ref[a]] for a in ref_edges[:-1]], "overpasses": spaced,
+        "terrain": grid_of(left, bottom, cell, dem.shape), "cover": grid_of(cleft, cbottom, ccell, cover_shape),
         "attribution": "© OpenStreetMap contributors (ODbL) · Copernicus DEM GLO-30 © DLR/Airbus, ESA · ESA WorldCover 2021 (CC BY 4.0)",
     }
     (out / f"{key}.json").write_text(json.dumps(data, ensure_ascii=False, separators=(",", ":")) + "\n")
     print(f"json {(out / f'{key}.json').stat().st_size // 1024} KB, bin {len(blob) // 1024} KB")
-    print("lanes", data["lanes"]); print("limits", data["limits"]); print("exits", [(e["s"], e["name"], e.get("ref"), e.get("kind")) for e in exits]); print("overpasses", len(spaced), spaced[:6])
+    print("lanes", data["lanes"]); print("limits", data["limits"]); print("refs", data["refs"], "towns", towns); print("exits", [(e["s"], e["name"], e.get("ref"), e.get("kind")) for e in exits]); print("overpasses", len(spaced), spaced[:6])
     print("cover share", {i: round(float((cover == i).mean()), 3) for i in range(6)})
 
 

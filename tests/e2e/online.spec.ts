@@ -16,7 +16,7 @@ async function open(page: Page, url: string, problems: string[]) {
 test.afterEach(({ browser }) => Promise.all(browser.contexts().map(c => c.close())))
 
 /** Two pages in one lobby, both ready to drive. */
-async function pair(browser: Browser, problems: string[], weather?: string) {
+async function pair(browser: Browser, problems: string[], weather?: string, run?: string) {
   const options = { viewport: { width: 960, height: 540 } }
   const [a, b] = await Promise.all([browser.newContext(options).then(c => c.newPage()), browser.newContext(options).then(c => c.newPage())])
   await open(a, '/?q=low', problems)
@@ -34,6 +34,7 @@ async function pair(browser: Browser, problems: string[], weather?: string) {
     await a.locator('#lobby-light').selectOption('night'); await a.locator('#lobby-weather').selectOption(weather)
     await expect(b.locator('#lobby-weather')).toHaveValue(weather); await expect(b.locator('#lobby-weather')).toBeDisabled()
   }
+  if (run) { await a.locator('#lobby-run').selectOption(run); await expect(b.locator('#lobby-run')).toHaveValue(run) }
   await b.getByRole('button', { name: 'Ready', exact: true }).click()
   await a.getByRole('button', { name: 'Start race' }).click()
   for (const p of [a, b]) await expect.poll(() => game(p, g => g.phase), { timeout: 15_000 }).toBe('driving')
@@ -161,5 +162,53 @@ test('a spectator joins a running race, chooses drivers and looks around', async
   await idle.leave()
   await a.keyboard.press('KeyP'); await a.getByRole('button', { name: 'Main menu' }).click()
   await expect(b.getByRole('heading', { name: 'Race over' })).toBeVisible({ timeout: 10_000 })
+  expect(problems).toEqual([])
+})
+
+test('guests get the map of the host, by link and by code', async ({ browser }) => {
+  const problems: string[] = [], page = () => browser.newContext({ viewport: { width: 960, height: 540 } }).then(c => c.newPage())
+  const route = (p: Page) => p.evaluate(() => (window as unknown as { __game: { road: { data: { key: string } } } }).__game.road.data.key)
+  const host = await page(); await open(host, '/?q=low&route=a1', problems)
+  await expect(host.locator('#set-route')).toHaveValue('a1')
+  await host.getByRole('button', { name: /Race with friends/ }).click(); await host.getByRole('button', { name: 'Create lobby' }).click()
+  await expect(host.locator('#seats li')).toHaveCount(1)
+  const link = await host.getByLabel('Invite link', { exact: true }).inputValue()
+  const guest = await page(); await open(guest, `${link}&q=low`, problems); expect(await route(guest)).toBe('a1')
+  await guest.context().close()
+  // With only the code, the page loads the other map and joins by itself.
+  const late = await page(); await open(late, '/?q=low', problems); expect(await route(late)).toBe('a9')
+  await late.getByRole('button', { name: /Race with friends/ }).click(); await late.getByLabel('Your name').fill('Cem')
+  await late.locator('#room-code').fill(new URL(link).searchParams.get('room')!); await late.getByRole('button', { name: 'Join race' }).click()
+  await expect(host.locator('#seats')).toContainText('Cem', { timeout: 20_000 }); expect(await route(late)).toBe('a1')
+  // The own choice stays.
+  await late.getByRole('button', { name: 'Leave' }).click(); expect(await late.evaluate(() => (JSON.parse(localStorage.getItem('unlimited.settings') ?? '{}') as { route?: string }).route ?? 'a9')).toBe('a9')
+  expect(problems).toEqual([])
+})
+
+test('last car standing ends with the first hard contact of the other car', async ({ browser }) => {
+  const problems: string[] = [], [a, b] = await pair(browser, problems, undefined, 'life')
+  await game(a, g => { g.autopilot = true })
+  // The other car waits until the road beside it is free, so that it can only hit the barrier.
+  await expect.poll(() => game(a, g => g.v.s - g.online!.others.get(1)!.s), { timeout: 15_000 }).toBeGreaterThan(60)
+  await b.keyboard.down('KeyW')
+  await expect.poll(() => game(b, g => Math.hypot(g.v.vx, g.v.vz)), { timeout: 15_000 }).toBeGreaterThan(35)
+  await b.keyboard.down('KeyA')
+  for (const p of [a, b]) await expect(p.locator('#sheet-list')).toContainText('Last on the road', { timeout: 15_000 })
+  await b.keyboard.up('KeyA'); await b.keyboard.up('KeyW')
+  expect(await game(a, g => g.v.eliminated)).toBe(false)
+  await expect(a.locator('#sheet-list')).toContainText('Out')
+  await a.screenshot({ path: 'test-results/life.png' })
+  expect(problems).toEqual([])
+})
+
+test('a weaving race is counted by the server and ordered by points', async ({ browser }) => {
+  const problems: string[] = [], [a, b] = await pair(browser, problems, undefined, 'weave')
+  await game(a, g => { g.autopilot = true })
+  await expect(a.locator('#score')).toBeVisible(); await expect(a.locator('#time')).toHaveText(/^2:\d\d/)
+  await expect.poll(() => game(a, g => (g.online as unknown as { points: number }).points), { timeout: 40_000 }).toBeGreaterThan(0)
+  // The other browser is told the same points and puts the scoring car first.
+  await expect.poll(() => game(b, g => (g.online!.others.get(0) as unknown as { points: number }).points)).toBeGreaterThan(0)
+  await expect(b.locator('#standings li').first()).toContainText('Ada'); await expect(b.locator('#place')).toHaveText('2/2')
+  await a.screenshot({ path: 'test-results/weave.png' })
   expect(problems).toEqual([])
 })

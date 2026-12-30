@@ -3,7 +3,7 @@ import { readFileSync } from 'node:fs'
 import { test } from 'node:test'
 import { Driver } from '../src/shared/driver.ts'
 import { Road, type RouteData } from '../src/shared/road.ts'
-import { bodyOf, packCar, packOther, packState, RUNS, Session, stepPlayer, unpackCar, unpackOther, unpackState } from '../src/shared/session.ts'
+import { bodyOf, packCar, packOther, packState, Session, stepPlayer, unpackCar, unpackOther, unpackState } from '../src/shared/session.ts'
 import { Terrain } from '../src/shared/terrain.ts'
 import { idleControls, speedOf } from '../src/shared/vehicle.ts'
 
@@ -70,7 +70,7 @@ test('traffic survives packing', () => {
 test('eight drivers race through traffic to a result, well within real time', () => {
   const s = race(['1', '2', '3', '4', '5', '6', '7', '8']), drivers = s.players.map((_, i) => { const d = new Driver(); d.lane = i % 2 + 1; return d })
   // Start near the finish so that the race ends quickly.
-  s.players.forEach((p, i) => { const at = RUNS.sprint[1] - 1500 - Math.floor(i / 2) * 25, lane = road.laneCentre(i % 2 + 1), f = road.frame(at); Object.assign(p.v, { x: f.x + f.tz * lane, z: f.z - f.tx * lane, y: terrain.surface(f.x + f.tz * lane, f.z - f.tx * lane, at).y + s.spec.cg, yaw: Math.atan2(f.tx, f.tz), s: at, d: lane }) })
+  s.players.forEach((p, i) => { const at = s.span[1] - 1500 - Math.floor(i / 2) * 25, lane = road.laneCentre(i % 2 + 1), f = road.frame(at); Object.assign(p.v, { x: f.x + f.tz * lane, z: f.z - f.tx * lane, y: terrain.surface(f.x + f.tz * lane, f.z - f.tx * lane, at).y + s.spec.cg, yaw: Math.atan2(f.tx, f.tz), s: at, d: lane }) })
   s.traffic.cars.length = 0; s.traffic.populate(13400, 200)
   const begin = performance.now(); let ticks = 0
   while (s.phase === 'race' && ticks < 60 * 200) { s.players.forEach((p, i) => s.input(p, ticks + 1, drivers[i].control(p.v, s.spec, road, s.traffic, 50 + i))); s.step(); ticks++ }

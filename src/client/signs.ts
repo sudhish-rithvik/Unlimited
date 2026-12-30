@@ -60,7 +60,7 @@ export const SIGNS = {
     },
   }),
   through: (ref: string, places: string[], lanes: number): Sign => ({
-    key: `th/${places}/${lanes}`, w: 3.4 * Math.max(1.6, lanes - 0.6), h: 3, draw: (g, w, h) => {
+    key: `th/${ref}/${places}/${lanes}`, w: 3.4 * Math.max(1.6, lanes - 0.6), h: 3, draw: (g, w, h) => {
       panel(g, w, h)
       shield(g, ref.replace('A ', ''), w * 0.06, h * 0.24, h * 0.22)
       places.forEach((p, i) => text(g, p, w * 0.06 + (i ? 0 : 0), h * (0.47 + i * 0.2), h * 0.2, w * 0.88))
@@ -77,7 +77,7 @@ export const SIGNS = {
     },
   }),
   distances: (ref: string, rows: [string, number][]): Sign => ({
-    key: `di/${rows}`, w: 5, h: 3.1, draw: (g, w, h) => {
+    key: `di/${ref}/${rows}`, w: 5, h: 3.1, draw: (g, w, h) => {
       panel(g, w, h)
       shield(g, ref.replace('A ', ''), w * 0.06, h * 0.2, h * 0.2)
       rows.forEach(([n, km], i) => { const y = h * (0.45 + i * 0.21); text(g, n, w * 0.06, y, h * 0.19, w * 0.6); text(g, `${km} km`, w * 0.94, y, h * 0.19, w * 0.32, 'right') })

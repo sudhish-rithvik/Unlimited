@@ -36,10 +36,13 @@ export class Roadside {
 
   private planSigns() {
     const { road } = this, { data } = road
+    const refAt = (s: number) => data.refs.reduce((ref, [from, name]) => from <= s ? name : ref, data.ref)
     const exits = data.exits.filter(e => !e.kind)
     for (const side of [1, -1] as const) {
       const list = side > 0 ? exits : [...exits].reverse(), end = side > 0 ? data.to : data.from
+      const towns = side > 0 ? data.towns : [...data.towns].reverse()
       list.forEach((e, i) => {
+        const town = towns.find(t => (t.s - e.s) * side > 1600)
         const before = list[i - 1], room = before ? Math.abs(e.s - before.s) : Infinity, big = /Kreuz|Dreieck/.test(e.name)
         const at = (m: number) => e.s - side * m
         const inside = (s: number) => s > 60 && s < road.length - 60
@@ -48,7 +51,7 @@ export class Roadside {
         if (room > 420) {
           if (big || road.lanes(at(260)) > 3.4) {
             const lanes = Math.round(road.lanes(at(260)))
-            post(260, SIGNS.through(data.ref, [end, ...side > 0 && e.s < 14000 ? ['Ingolstadt'] : side < 0 && e.s > 17000 ? ['Ingolstadt'] : []].slice(0, 2), Math.min(3, lanes)), 0, 5.6, { gantry: true })
+            post(260, SIGNS.through(refAt(at(260)), town ? [end, town.name] : [end], Math.min(3, lanes)), 0, 5.6, { gantry: true })
             post(260, SIGNS.turnoff(e.name, e.ref), 1, 5.6, { gantry: true })
           } else post(300, SIGNS.announce(e.name, e.ref, '300 m'), 4.6, 3.1)
           for (const b of [3, 2, 1]) post(b * 55 + 10, SIGNS.beacon(b), 1.1, 0.5, { pole: true })
@@ -57,9 +60,9 @@ export class Roadside {
         const after = list[i + 1]
         if (after && Math.abs(after.s - e.s) > 1100) {
           const km = (s: number) => Math.max(1, Math.round(Math.abs(s - at(-430)) / road.length * data.realKm)), rows: [string, number][] = [[after.name, km(after.s)]]
-          if (side > 0 && e.s < 12000 || side < 0 && e.s > 19000) rows.push(['Ingolstadt', km(15670)])
+          if (town && Math.abs(town.s - e.s) > 3600 && town.name !== after.name) rows.push([town.name, km(town.s)])
           rows.push([end, km(side > 0 ? road.length : 0)])
-          post(-430, SIGNS.distances(data.ref, rows.slice(0, 2)), 4.6, 2.6)
+          post(-430, SIGNS.distances(refAt(at(-430)), rows.slice(0, 2)), 4.6, 2.6)
         }
       })
       data.limits.forEach(([s, value], i) => {

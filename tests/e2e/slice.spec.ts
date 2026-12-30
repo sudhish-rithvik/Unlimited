@@ -53,6 +53,28 @@ test('finishes a run and shows the result', async ({ page }) => {
   expect(problems).toEqual([])
 })
 
+test('a weaving run ends after three minutes and keeps its points', async ({ page }) => {
+  const problems = await open(page)
+  await page.evaluate(() => { document.querySelector<HTMLButtonElement>('[data-run=weave]')!.click(); window.__game.autopilot = true })
+  await expect(page.locator('#score')).toBeVisible()
+  await expect.poll(() => page.evaluate(() => window.__game.phase), { timeout: 10_000 }).toBe('driving')
+  await page.evaluate(() => { window.__game.clock = 178 })
+  await expect(page.getByRole('heading', { name: 'Time is up' })).toBeVisible({ timeout: 10_000 })
+  await expect(page.locator('#sheet-list')).toContainText('Points')
+  expect(problems).toEqual([])
+})
+
+test('with one life the first hard contact ends the run', async ({ page }) => {
+  const problems = await open(page)
+  await page.evaluate(() => { document.querySelector<HTMLButtonElement>('[data-run=life]')!.click() })
+  await expect.poll(() => page.evaluate(() => window.__game.phase), { timeout: 10_000 }).toBe('driving')
+  await page.evaluate(() => { window.__game.place(12000, 0, 50) })
+  await page.keyboard.down('KeyA')
+  await expect(page.getByRole('heading', { name: 'Run over' })).toBeVisible({ timeout: 15_000 })
+  await page.keyboard.up('KeyA')
+  expect(problems).toEqual([])
+})
+
 test('a fast crash into a lorry ends the run', async ({ page }) => {
   const problems = await open(page, '&run=free')
   await page.evaluate(() => {

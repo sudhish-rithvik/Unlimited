@@ -1,5 +1,12 @@
 # Changelog
 
+## Routes and new runs, 30 December 2026
+
+- Choose between five routes: München to Nürnberg, München to Stuttgart, Frankfurt to Köln, Berlin to Dresden and Hamburg to Bremen. Online everyone gets the host's route.
+- Weave: three minutes of close passes for points. Quick passes multiply, and a hard contact ends the chain.
+- One life: drive as far as you can without a hard contact. Online the last car standing wins.
+- Best results are kept for each route and kind of run.
+
 ## Weather, night and sound, 30 December 2026
 
 - Drive at night, in rain or in fog. Light and weather change at once, without loading the page again. Online the host chooses for everyone.
