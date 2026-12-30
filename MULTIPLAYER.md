@@ -11,11 +11,11 @@ Up to eight players race over a private invite link. The server decides everythi
 | Message | Rate | Contents |
 | --- | --- | --- |
 | `i` | 30 per second | Controls, two ticks at a time |
-| `s` | 20 per second | Own car in full, other cars in brief, contacts |
+| `s` | 20 per second | Own car in full (nothing for spectators), other cars in brief, contacts |
 | `t` | 10 per second | Traffic from 350 m behind to 1300 m ahead |
-| `lobby` | On change | Players, settings, results |
+| `lobby` | On change | Players, spectators, settings, results |
 
-**After a crash or finish** the player rides with another driver. N changes the driver, and C the view, including the passenger seat.
+**Watching.** After a crash or finish the player rides with another driver. Up to twelve more people can open the invite link and choose *Only watch*, also while a race is running. N, the keys 1 to 8 or a click in the standings choose the driver, C the view (chase, hood, bumper, cockpit, passenger seat, roadside, helicopter), and dragging the mouse looks around. T starts automatic cameras, which follow the closest fight or the leader. A spectator who joins late sees how damaged a car is in the display, but not the dents it already had.
 
 **Lost connections** are retried for 20 seconds. Meanwhile the car brakes to a stop. If the host leaves, another player becomes host.
 

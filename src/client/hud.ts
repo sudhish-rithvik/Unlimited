@@ -1,5 +1,5 @@
 import type { Road } from '../shared/road.ts'
-import type { CarSpec, Damage, VehicleState } from '../shared/vehicle.ts'
+import type { CarSpec, Damage } from '../shared/vehicle.ts'
 
 export const $ = <T extends Element = HTMLElement>(id: string) => document.getElementById(id) as unknown as T
 export const clock = (t: number) => `${Math.floor(t / 60)}:${(t % 60).toFixed(1).padStart(4, '0')}`
@@ -18,7 +18,7 @@ export class Hud {
   }
   count(value: string) { this.text('count', value) }
 
-  update(v: VehicleState, spec: CarSpec, road: Road, shown: { speed: number; rpm: number; gear: number; s: number }, time: number, from: number, to: number, timed: boolean) {
+  update(spec: CarSpec, road: Road, shown: { speed: number; rpm: number; gear: number; s: number; damage: Damage; out: boolean }, time: number, from: number, to: number, timed: boolean) {
     if (this.frame++ % 2) return
     this.gauge(shown, spec)
     this.text('time', timed ? clock(time) : 'Free drive')
@@ -34,16 +34,19 @@ export class Hud {
       $('next').replaceChildren(b, exit ? `${((exit.s - s) / 1000).toFixed(1)} km` : '')
     }
     const limit = road.limit(s); this.text('limit', limit ? String(limit) : '')
-    this.condition(v.damage, v.eliminated)
+    this.condition(shown.damage, shown.out)
   }
 
-  /** Order in an online race with the gap to the leader. */
-  standings(rows: { name: string; me: boolean; note: string }[]) {
-    const key = JSON.stringify(rows); if (this.shown.standings === key) return
+  onPick: (index: number) => void = () => {}
+
+  /** Order in an online race with the gap to the leader. While watching, a click on a name shows that driver. */
+  standings(rows: { index: number; name: string; me: boolean; seen: boolean; note: string }[], pick: boolean) {
+    const key = JSON.stringify([rows, pick]); if (this.shown.standings === key) return
     this.shown.standings = key
     $('standings').replaceChildren(...rows.map((r, i) => {
-      const li = document.createElement('li'), place = document.createElement('b'), note = document.createElement('span'); li.classList.toggle('me', r.me)
+      const li = document.createElement('li'), place = document.createElement('b'), note = document.createElement('span'); li.classList.toggle('me', r.me); li.classList.toggle('seen', r.seen)
       place.textContent = String(i + 1); note.textContent = r.note; li.append(place, r.name, note)
+      if (pick && !r.me) { li.classList.add('pick'); li.onclick = () => this.onPick(r.index) }
       return li
     }))
   }

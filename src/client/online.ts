@@ -6,7 +6,7 @@ import type { Traffic } from '../shared/traffic.ts'
 import { TICK, type Assists, type CarSpec, type Controls, type Impact, type VehicleState } from '../shared/vehicle.ts'
 
 export type Seat = { id: string; name: string; paint: string; ready: boolean; connected: boolean; left: boolean; finish: number; out: boolean; s: number; top: number; hits: number }
-export type Lobby = { phase: 'lobby' | 'countdown' | 'race' | 'results'; host: string; run: Run; density: number; order: number[]; players: Seat[] }
+export type Lobby = { phase: 'lobby' | 'countdown' | 'race' | 'results'; host: string; run: Run; density: number; order: number[]; watchers: string[]; players: Seat[] }
 export type Me = { name: string; paint: string; automatic: boolean; steering: number }
 type Snapshot = [tick: number, phase: 0 | 1 | 2, time: number, ack: number, own: number[], penalty: number, others: number[][], hits: Hit[]]
 
@@ -41,7 +41,7 @@ export class Online {
   private readonly terrain: Terrain
   private readonly spec: CarSpec
 
-  static async open(terrain: Terrain, spec: CarSpec, me: Me, id?: string) {
+  static async open(terrain: Terrain, spec: CarSpec, me: Me & { watch?: boolean }, id?: string) {
     const client = new Client(endpoint)
     return new Online(terrain, spec, await (id ? client.joinById(id, me) : client.create('race', me)))
   }
@@ -60,6 +60,8 @@ export class Online {
   }
 
   get index() { return this.lobby?.players.findIndex(p => p.id === this.room.sessionId) ?? -1 }
+  /** True for someone without a car of their own. */
+  get spectator() { return !!this.lobby && this.index < 0 }
   get hosting() { return this.lobby?.host === this.room.sessionId }
   send(type: string, data?: unknown) { this.room.send(type, data) }
   leave() { this.onEnd = () => {}; void this.room.leave() }
@@ -76,7 +78,7 @@ export class Online {
       const target = phase === 1 && ack ? tick + this.seq - ack : tick + 2
       this.now = Math.abs(target - this.now) > 30 || was !== phase ? target : this.now + (target - this.now) * 0.1
       this.time = time + (this.now - tick) * TICK * +(phase !== 2)
-      v = this.settle(v, own, ack, assists)
+      if (own.length) v = this.settle(v, own, ack, assists)
       for (const a of others) { const o = unpackOther(a); this.others.set(o.index, { ...o, at: tick }) }
     }
     if (this.cars) {

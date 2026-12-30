@@ -3,7 +3,7 @@ import { readFileSync } from 'node:fs'
 import { test } from 'node:test'
 import { Driver } from '../src/shared/driver.ts'
 import { Road, type RouteData } from '../src/shared/road.ts'
-import { bodyOf, packCar, packState, RUNS, Session, stepPlayer, unpackCar, unpackState } from '../src/shared/session.ts'
+import { bodyOf, packCar, packOther, packState, RUNS, Session, stepPlayer, unpackCar, unpackOther, unpackState } from '../src/shared/session.ts'
 import { Terrain } from '../src/shared/terrain.ts'
 import { idleControls, speedOf } from '../src/shared/vehicle.ts'
 
@@ -81,4 +81,11 @@ test('eight drivers race through traffic to a result, well within real time', ()
   const order = s.ranking().map(i => s.players[i].finish).filter(Boolean)
   assert.deepEqual(order, [...order].sort((a, b) => a - b))
   assert.ok(each < 8, `${each} ms per tick`)
+})
+
+test('others are told where a car is and how damaged it is', () => {
+  const s = race(['a'], 0), [p] = s.players
+  p.v.damage.front = 0.5; p.v.damage.cooling = 1
+  const o = unpackOther(packOther(p, 3))
+  assert.equal(o.index, 3); assert.ok(Math.abs(o.x - p.v.x) < 0.001); assert.equal(o.damage.front, 0.5); assert.equal(o.damage.engine, 0.7); assert.equal(o.damage.left, 0)
 })

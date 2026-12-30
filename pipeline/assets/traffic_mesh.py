@@ -89,8 +89,11 @@ def finish(o, name, L, W, angle=38):
         elif nz > abs(ny): view = "top"
         else: view = "side"
         x0, y0, k = lay[view]
+        # Both sides share one picture. On the lorry's right side the trailer is turned round, so that its lettering reads forwards.
+        flip = name == "truck" and view == "side" and ny < 0 and all(m.vertices[v].co[1] > TRUCK["trailer"][0] - .01 and m.vertices[v].co[2] > TRUCK["trailer"][2] - .01 for v in f.vertices)
         for li in f.loop_indices:
             y, x, z = m.vertices[m.loops[li].vertex_index].co
+            if flip: x = TRUCK["trailer"][0] + TRUCK["trailer"][1] - x
             if view == "side": p = (x0 + x * k, y0 + (H - z) * k)
             elif view == "front": p = (x0 + (W + y) * k, y0 + (H - z) * k)
             elif view == "rear": p = (x0 + (W - y) * k, y0 + (H - z) * k)

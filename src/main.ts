@@ -65,7 +65,7 @@ async function main() {
   }
   for (const b of document.querySelectorAll<HTMLButtonElement>('[data-run]')) b.addEventListener('click', () => go(b.dataset.run as Run))
   $('sheet-menu').addEventListener('click', menu)
-  game.onPause = paused => { if (paused) sheet(online ? 'The race goes on' : 'Paused', online ? 'Your car rolls on without you.' : '', [], 'Continue', () => game.pause()); else $('sheet').hidden = true }
+  game.onPause = paused => { if (paused) sheet(online ? 'The race goes on' : 'Paused', online && !online.spectator ? 'Your car rolls on without you.' : '', [], 'Continue', () => game.pause()); else $('sheet').hidden = true }
   game.onOver = r => sheet(r.finished ? 'Finished' : 'Out of the race', r.finished ? '' : `${r.cause}. The car could not go on.`, [
     ['Time', clock(r.time)], ['Distance', `${(r.distance / 1000).toFixed(1)} km`], ['Average', `${Math.round(r.distance / Math.max(1, r.time) * 3.6)} km/h`], ['Top speed', `${Math.round(r.top * 3.6)} km/h`], ['Impacts', String(r.hits)],
   ], 'Drive again', () => go(last))
@@ -74,9 +74,10 @@ async function main() {
   const NAME = 'unlimited.name', nameField = $<HTMLInputElement>('my-name'), mainButton = $<HTMLButtonElement>('lobby-main'), say = (t: string) => { $('lobby-text').textContent = t }
   try { nameField.value = localStorage.getItem(NAME) ?? '' } catch { /* storage is optional */ }
   const me = () => ({ name: nameField.value, paint: settings.paint, automatic: settings.automatic, steering: settings.steering })
-  const showLobby = () => { $('menu').hidden = true; $('lobby').hidden = false; $('lobby-open').hidden = !online; mainButton.disabled = false; if (!online) { mainButton.textContent = query.has('room') ? 'Join race' : 'Create lobby'; say(''); nameField.focus() } }
+  const showLobby = () => { $('menu').hidden = true; $('lobby').hidden = false; $('lobby-open').hidden = !online; mainButton.hidden = false; mainButton.disabled = false; $('lobby-watch').hidden = !!online || !query.has('room'); if (!online) { mainButton.textContent = query.has('room') ? 'Join race' : 'Create lobby'; say(''); nameField.focus() } }
   const drawLobby = (l: Lobby) => {
     if (!online) return
+    $('watchers').textContent = l.watchers.length ? `Watching: ${l.watchers.join(', ')}` : ''
     const own = l.players[online.index], hosting = online.hosting, waiting = l.players.filter(p => p.id !== l.host && !p.ready).length
     $('seats').replaceChildren(...l.players.map(p => {
       const li = document.createElement('li'), dot = document.createElement('i'), state = document.createElement('span')
@@ -88,7 +89,8 @@ async function main() {
     run.value = l.run; traffic.value = String(l.density); run.disabled = traffic.disabled = !hosting
     mainButton.textContent = hosting ? 'Start race' : own?.ready ? 'Not ready' : 'Ready'
     mainButton.disabled = hosting && waiting > 0
-    say(hosting ? waiting ? `Waiting for ${waiting} ${waiting === 1 ? 'player' : 'players'} to be ready.` : l.players.length > 1 ? 'Everyone is ready.' : 'Send the invite link to your friends, or start alone.' : own?.ready ? 'Waiting for the host to start.' : '')
+    say(hosting ? waiting ? `Waiting for ${waiting} ${waiting === 1 ? 'player' : 'players'} to be ready.` : l.players.length > 1 ? 'Everyone is ready.' : 'Send the invite link to your friends, or start alone.' : own?.ready || online.spectator ? 'Waiting for the host to start.' : '')
+    mainButton.hidden = online.spectator
   }
   const results = (l: Lobby) => {
     if (!online) return
@@ -99,23 +101,23 @@ async function main() {
     $<HTMLButtonElement>('sheet-main').hidden = !online.hosting
   }
   let shown: Lobby['phase'] = 'lobby'
-  const connect = async () => {
+  const connect = async (watch = false) => {
     mainButton.disabled = true; say('Connecting')
     try { localStorage.setItem(NAME, nameField.value) } catch { /* storage is optional */ }
     try {
-      const made = online = await Online.open(game.terrain, game.spec, me(), query.get('room') ?? undefined)
+      const made = online = await Online.open(game.terrain, game.spec, { ...me(), watch }, query.get('room') ?? undefined)
       shown = 'lobby'
       made.onLobby = l => {
         if (online !== made) return
         if (l.phase === 'lobby') {
           if (shown !== 'lobby') { game.endOnline(); game.toMenu(); $('hud').hidden = $('sheet').hidden = $('standings').hidden = true }
           showLobby(); drawLobby(l)
-        } else if (l.phase === 'countdown' && shown !== 'countdown') {
+        } else if ((l.phase === 'countdown' || l.phase === 'race') && shown !== 'countdown' && shown !== 'race') {
           void game.audio.start().catch(error => console.warn('Sound is unavailable.', error))
           $('lobby').hidden = $('sheet').hidden = $('menu').hidden = true; $('hud').hidden = $('standings').hidden = false
           ;(document.activeElement as HTMLElement | null)?.blur()
           game.startOnline(made, l)
-        } else if (l.phase === 'results') { game.phase = 'over'; game.input.active = false; results(l) }
+        } else if (l.phase === 'results') { game.phase = 'over'; game.input.active = false; $('lobby').hidden = $('menu').hidden = true; results(l) }
         shown = l.phase
       }
       made.onDrop = down => { if (!$('hud').hidden) game.hud.notice(down ? 'Connection lost, trying again' : 'Connected again'); else say(down ? 'Connection lost, trying again.' : '') }
@@ -123,11 +125,12 @@ async function main() {
       if (made.lobby) made.onLobby(made.lobby)
     } catch (error) {
       console.warn(error); online = undefined; mainButton.disabled = false
-      say(query.has('room') ? 'Could not join. The lobby may be closed, full or already racing.' : 'The race server does not answer. Racing alone still works.')
+      say(query.has('room') ? 'Could not join. The lobby may be closed, full or already racing. A running race can still be watched.' : 'The race server does not answer. Racing alone still works.')
     }
   }
   $('friends').addEventListener('click', showLobby)
-  $('lobby-form').addEventListener('submit', e => { e.preventDefault(); if (!online) void connect(); else if (online.hosting) online.send('start'); else online.send('me', { ...me(), ready: !online.lobby?.players[online.index]?.ready }) })
+  $('lobby-form').addEventListener('submit', e => { e.preventDefault(); if (!online) void connect(); else if (online.spectator) return; else if (online.hosting) online.send('start'); else online.send('me', { ...me(), ready: !online.lobby?.players[online.index]?.ready }) })
+  $('lobby-watch').addEventListener('click', () => { if (!online) void connect(true) })
   $('lobby-leave').addEventListener('click', menu)
   nameField.addEventListener('change', () => online?.send('me', me()))
   for (const id of ['lobby-run', 'lobby-traffic']) $(id).addEventListener('change', () => online?.send('settings', { run: $<HTMLSelectElement>('lobby-run').value, density: +$<HTMLSelectElement>('lobby-traffic').value }))

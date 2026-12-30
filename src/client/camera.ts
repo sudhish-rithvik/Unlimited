@@ -4,9 +4,9 @@ import { clamp, lerp, noise2, smoothstep, wrapAngle } from '../shared/math.ts'
 import type { Terrain } from '../shared/terrain.ts'
 import type { Pose } from './heroCar.ts'
 
-export const VIEWS = ['chase', 'close', 'hood', 'bumper', 'cockpit', 'passenger', 'cinematic'] as const
+export const VIEWS = ['chase', 'close', 'hood', 'bumper', 'cockpit', 'passenger', 'cinematic', 'aerial'] as const
 export type View = typeof VIEWS[number]
-export const VIEW_NAMES: Record<View, string> = { chase: 'Chase', close: 'Close chase', hood: 'Hood', bumper: 'Bumper', cockpit: 'Cockpit', passenger: 'Passenger', cinematic: 'Roadside' }
+export const VIEW_NAMES: Record<View, string> = { chase: 'Chase', close: 'Close chase', hood: 'Hood', bumper: 'Bumper', cockpit: 'Cockpit', passenger: 'Passenger', cinematic: 'Roadside', aerial: 'Helicopter' }
 
 /** Mounted views, in metres from the ground point below the car's middle: right, up, forward, and downward tilt. */
 const MOUNT: Partial<Record<View, [number, number, number, number]>> = {
@@ -83,6 +83,15 @@ export class CameraRig {
       const dx = p.x - position.x, dz = p.z - position.z, far = Math.hypot(dx, dz)
       yaw = Math.atan2(dx, dz); pitch = Math.atan2(position.y - ground - 0.7, far)
       fov = clamp(9 / Math.max(far, 6), 0.1, 0.95)
+    } else if (this.view === 'aerial') {
+      // Slow to turn, like a helicopter that flies along beside the road.
+      if (!this.ready) this.yaw = p.yaw
+      this.yaw = wrapAngle(this.yaw + wrapAngle(p.yaw - this.yaw) * (1 - Math.exp(-dt * 1.2)))
+      const from = this.yaw + 0.5 + this.lookX * Math.PI, far = 34, up = clamp(17 + this.lookY * 22, 5, 40)
+      position = new Vector3(p.x - Math.sin(from) * far, ground + up, p.z - Math.cos(from) * far)
+      position.y = Math.max(position.y, this.terrain.surface(position.x, position.z).y + 4)
+      const tx = p.x + sin * 7 - position.x, tz = p.z + cos * 7 - position.z
+      yaw = Math.atan2(tx, tz); pitch = Math.atan2(position.y - ground - 0.8, Math.hypot(tx, tz)); fov = 0.72
     } else {
       const close = this.view === 'close'
       const heading = speed > 4 ? p.yaw : p.yaw

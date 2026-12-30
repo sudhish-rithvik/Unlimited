@@ -18,12 +18,16 @@ const number = (v: unknown, lo: number, hi: number) => typeof v === 'number' && 
 const COLOURS = ['carmine', 'silver', 'graphite', 'blue', 'green', 'white', 'orange', 'yellow']
 const cleanName = (v: unknown) => (typeof v === 'string' ? v.replace(/[\p{C}\s]+/gu, ' ').trim().slice(0, 18) : '') || 'Driver'
 
+/** People who only watch, on top of the players. */
+const WATCHERS = 12
+
 /** Private race for up to eight players. All rules and physics live in the shared `Session`. */
 export class RaceRoom extends Room {
-  maxClients = SEATS
+  maxClients = SEATS + WATCHERS
   maxMessagesPerSecond = 150
   private session!: Session
   private host = ''
+  private readonly watchers = new Map<string, { name: string; watch: number }>()
 
   async onCreate() {
     this.session = new Session(await loadMap())
@@ -48,13 +52,12 @@ export class RaceRoom extends Room {
     })
     this.onMessage('start', client => {
       if (client.sessionId !== this.host || session.phase !== 'lobby' || session.players.some(p => p.id !== this.host && !p.ready)) return
-      void this.lock()
       session.start(Math.floor(Math.random() * 1e6))
       this.tell()
     })
     this.onMessage('again', client => {
       if (client.sessionId !== this.host || session.phase !== 'results') return
-      session.lobby(); void this.unlock(); this.tell()
+      session.lobby(); this.tell()
     })
     // [first sequence number, then per tick: throttle, brake, steer, handbrake, shift]
     this.onMessage('i', (client, data: unknown) => {
@@ -65,7 +68,7 @@ export class RaceRoom extends Room {
       })
     })
     this.onMessage('recover', client => { const p = player(client); if (p) session.recover(p) })
-    this.onMessage('watch', (client, index: unknown) => { const p = player(client); if (p) p.watch = Math.round(number(index, 0, SEATS - 1)) })
+    this.onMessage('watch', (client, index: unknown) => { const p = player(client) ?? this.watchers.get(client.sessionId); if (p) p.watch = Math.round(number(index, 0, SEATS - 1)) })
 
     let late = 0, phase = session.phase
     this.setSimulationInterval(delta => {
@@ -90,7 +93,7 @@ export class RaceRoom extends Room {
   private tell() {
     const { session } = this
     this.broadcast('lobby', {
-      phase: session.phase, host: this.host, run: session.run, density: session.density, order: session.ranking(),
+      phase: session.phase, host: this.host, run: session.run, density: session.density, order: session.ranking(), watchers: [...this.watchers.values()].map(w => w.name),
       players: session.players.map(p => ({ id: p.id, name: p.name, paint: p.paint, ready: p.ready, connected: p.connected, left: p.left, finish: p.finish, out: p.v.eliminated, s: Math.round(p.v.s), top: p.top, hits: p.hits })),
     })
   }
@@ -100,18 +103,31 @@ export class RaceRoom extends Room {
     const { session } = this, others = session.players.map(packOther), { hits } = session
     session.hits = []
     for (const client of this.clients) {
-      const index = session.players.findIndex(p => p.id === client.sessionId), p = session.players[index]
+      const index = session.players.findIndex(p => p.id === client.sessionId), p = session.players[index], watcher = this.watchers.get(client.sessionId)
+      if (watcher) {
+        client.send('s', [session.tick, session.phase === 'countdown' ? 0 : session.phase === 'race' ? 1 : 2, session.time, 0, [], 0, others, hits])
+        if (traffic) this.traffic(client, session.players[watcher.watch] ?? session.players[0])
+      }
       if (!p) continue
       client.send('s', [session.tick, session.phase === 'countdown' ? 0 : session.phase === 'race' ? 1 : 2, session.time, p.ack, packState(p.v), p.penalty, others.filter((_, i) => i !== index), hits])
       if (!traffic) continue
-      const seen = p.finish || p.v.eliminated ? session.players[p.watch] ?? p : p
-      client.send('t', [session.tick, ...session.traffic.cars.filter(c => c.s > seen.v.s - 350 && c.s < seen.v.s + 1300).map(packCar)])
+      this.traffic(client, p.finish || p.v.eliminated ? session.players[p.watch] ?? p : p)
     }
   }
 
+  private traffic(client: Client, seen?: Player) {
+    if (seen) client.send('t', [this.session.tick, ...this.session.traffic.cars.filter(c => c.s > seen.v.s - 350 && c.s < seen.v.s + 1300).map(packCar)])
+  }
+
   onJoin(client: Client, options: unknown) {
+    const d = object(options)
+    if (d.watch === true) {
+      if (this.watchers.size >= WATCHERS) throw new Error('No room for more spectators.')
+      this.watchers.set(client.sessionId, { name: cleanName(d.name), watch: 0 }); this.tell(); return
+    }
     if (this.session.phase !== 'lobby') throw new Error('The race has already started.')
-    const d = object(options), p = this.session.add(client.sessionId, cleanName(d.name), 'carmine')
+    if (this.session.players.length >= SEATS) throw new Error('All seats are taken.')
+    const p = this.session.add(client.sessionId, cleanName(d.name), 'carmine')
     this.describe(p, d)
     this.host ||= client.sessionId
     this.tell()
@@ -131,6 +147,7 @@ export class RaceRoom extends Room {
   }
 
   onLeave(client: Client) {
+    if (this.watchers.delete(client.sessionId)) { this.tell(); return }
     const { session } = this, p = session.players.find(p => p.id === client.sessionId)
     if (!p) return
     p.left = true; p.connected = false

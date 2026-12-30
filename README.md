@@ -24,7 +24,9 @@ Open http://localhost:3000. Set `PORT` and `HOST` to change the address. `npm ru
 | Q, E | Shift down, up (manual gears) |
 | C, B | Change camera, look back |
 | R | Back on the road, 5 seconds added |
-| N | Watch the next driver after a crash or finish |
+| N, 1 to 8 | Choose the driver to watch |
+| T | Automatic cameras while watching |
+| Drag the mouse | Look around |
 | P or Esc | Pause |
 | M | Sound on or off |
 

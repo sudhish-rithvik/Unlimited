@@ -49,6 +49,8 @@ button:disabled, select:disabled { opacity: .55; cursor: default; }
 #standings { position: absolute; left: 28px; top: 92px; list-style: none; padding: 0; display: grid; gap: 3px; font-size: 15px; }
 #standings li { display: grid; grid-template-columns: 22px 130px auto; }
 #standings li.me { color: var(--amber); }
+#standings li.seen { font-weight: 700; text-decoration: underline; text-underline-offset: 4px; }
+#standings li.pick { pointer-events: auto; cursor: pointer; }
 #standings span { color: #dfe3e6; }
 
 .settings { display: grid; grid-template-columns: repeat(4, 1fr); gap: 10px; }

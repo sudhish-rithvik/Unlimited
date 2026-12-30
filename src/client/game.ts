@@ -28,11 +28,14 @@ const RUNS: Record<Run, [number, number]> = { ...ROUTES, free: ROUTES.full }
 
 type Phase = 'menu' | 'countdown' | 'driving' | 'paused' | 'over'
 
+/** Order of the automatic cameras. */
+const DIRECTED: View[] = ['cinematic', 'aerial', 'chase', 'passenger']
+
 export class Game {
   readonly stage: Stage
   readonly road: Road
   readonly terrain: Terrain
-  readonly input = new Input()
+  readonly input = new Input(document.getElementById('view')!)
   readonly audio = new Audio()
   readonly hud = new Hud()
   readonly rig: CameraRig
@@ -97,12 +100,15 @@ export class Game {
     this.input.onAction = a => {
       if (a === 'pause') this.pause()
       if (this.phase !== 'driving' && this.phase !== 'countdown') return
-      if (a === 'camera') { this.rig.next(); this.hud.notice(VIEW_NAMES[this.rig.view]) }
+      if (a === 'camera') { this.directing = false; this.input.drag.x = this.input.drag.y = 0; this.rig.next(); this.hud.notice(VIEW_NAMES[this.rig.view]) }
       if (a === 'mute') { this.audio.muted = !this.audio.muted; this.hud.notice(this.audio.muted ? 'Sound off' : 'Sound on') }
       if (a === 'reset') this.recover()
-      if (a === 'next') this.watchNext()
+      if (a === 'next') { this.directing = false; this.watchNext() }
+      if (a === 'director' && this.spectating) { this.directing = !this.directing; this.cutAt = 0; this.hud.notice(this.directing ? 'Automatic cameras' : 'Your choice of camera') }
+      if (a.startsWith('pick')) { const i = this.order[+a.slice(4) - 1]; if (i !== undefined) this.pick(i) }
     }
     document.addEventListener('visibilitychange', () => { if (document.hidden && this.phase === 'driving' && !this.online) this.pause() })
+    this.hud.onPick = i => this.pick(i)
     stage.drawing = true
     stage.engine.runRenderLoop(() => this.frame(Math.min(0.1, stage.engine.getDeltaTime() / 1000)))
   }
@@ -187,10 +193,11 @@ export class Game {
     this.rig.view = 'chase'; this.rig.reset(); this.parts.hero.wear.repair()
     this.phase = 'countdown'; this.count = 3.6; this.input.active = true
     online.onHits = hits => this.feel(hits)
+    this.directing = false; this.input.drag.x = this.input.drag.y = 0; this.parts.hero.setVisible(!online.spectator)
     void this.rivals.set(lobby.players.map((p, index) => ({ index, name: p.name, paint: p.paint })).filter(p => p.index !== online.index))
   }
 
-  endOnline() { this.online = undefined; this.watching = -1; this.rivals.clear() }
+  endOnline() { this.online = undefined; this.watching = -1; this.directing = false; this.rivals.clear(); this.parts.hero.setVisible(true) }
 
   /** Contacts reported by the server. The own car's rail contacts were already felt here. */
   private feel(hits: Hit[]) {
@@ -212,16 +219,50 @@ export class Game {
     const { others } = this.online, list = [...others.values()].filter(o => !o.left).sort((a, b) => +a.out + +a.finished - +b.out - +b.finished || b.s - a.s)
     if (!list.length) return
     const next = list[(list.findIndex(o => o.index === this.watching) + 1) % list.length]
-    this.watching = next.index; this.online.send('watch', next.index); this.rig.reset()
-    this.hud.notice(`Riding with ${this.online.lobby?.players[next.index]?.name ?? 'another driver'}`)
+    this.pick(next.index, true)
+  }
+
+  /** Shows one driver, chosen by hand or by the automatic cameras. */
+  pick(index: number, automatic = false) {
+    const { online } = this, o = online?.others.get(index)
+    if (!online || !this.spectating || !o || o.left) return
+    if (!automatic) this.directing = false
+    this.watching = index; online.send('watch', index); this.rig.reset(); this.input.drag.x = this.input.drag.y = 0
+    this.hud.notice(`${online.spectator ? 'Watching' : 'Riding with'} ${online.lobby?.players[index]?.name ?? 'another driver'}`)
+  }
+
+  /** Automatic cameras: every few seconds another view, on the closest fight between moving cars, or else on the leader. */
+  private directing = false
+  private cutAt = 0
+  private cuts = 0
+  private direct(online: Online) {
+    if (!this.directing || this.time < this.cutAt) return
+    const running = [...online.others.values()].filter(o => !o.left && !o.out && !o.finished && o.speed > 5).sort((a, b) => b.s - a.s)
+    let best = running[0], gap = 120
+    for (let i = 1; i < running.length; i++) if (running[i - 1].s - running[i].s < gap) { gap = running[i - 1].s - running[i].s; best = running[i] }
+    this.cutAt = this.time + 7
+    if (best && best.index !== this.watching) this.pick(best.index, true)
+    this.rig.view = DIRECTED[this.cuts++ % DIRECTED.length]; this.rig.reset()
+  }
+
+  /** A race seen without a car of one's own. */
+  private tickWatch(online: Online, was: number) {
+    this.input.poll(TICK, 0)
+    if (online.phase === 0) { const left = Math.ceil(-online.time); this.hud.count(left > 3 ? '' : String(Math.max(1, left))) }
+    else if (this.phase === 'countdown') { this.phase = 'driving'; this.hud.count(was === 0 && online.time < 1 ? 'Go' : ''); window.setTimeout(() => this.hud.count(''), 900) }
+    this.clock = Math.max(0, online.time)
+    const seen = online.others.get(this.watching)
+    if (!seen || seen.left) this.watchNext()
+    this.direct(online)
   }
   /** True once the own race is over and others can be watched. */
-  get spectating() { return !!this.online && (this.v.eliminated || this.online.finished) }
+  get spectating() { return !!this.online && (this.online.spectator || this.v.eliminated || this.online.finished) }
 
   private tickOnline(online: Online) {
     this.before = this.now
     const was = online.phase
     let v = this.v = online.receive(this.v, this.traffic, this.assists)
+    if (online.spectator) return this.tickWatch(online, was)
     if (online.phase === 0) {
       this.input.poll(TICK, 0)
       const left = Math.ceil(-online.time), before = Math.ceil(this.count)
@@ -242,6 +283,7 @@ export class Game {
       if (!online.finished && !v.eliminated && v.s >= this.to) { online.finished = true; this.overAt = this.time + 2.5; this.hud.notice('Finished') }
       if (v.eliminated && !this.overAt) { this.overAt = this.time + 3.2; this.hud.notice('Crash. The car is out.') }
       if (this.overAt && this.time > this.overAt && this.watching < 0) this.watchNext()
+      if (this.watching >= 0) this.direct(online)
       if (!online.finished && !v.eliminated) this.clock = Math.max(0, online.time + online.penalty)
       this.effects.update(v, this.spec, TICK)
       this.top = Math.max(this.top, speedOf(v))
@@ -324,16 +366,17 @@ export class Game {
     stage.recentre(p.x, p.z)
     parts.hero.update(own, performance.now())
     parts.hero.setInside(inside && !watched && this.phase !== 'menu')
+    this.input.drag.stay = this.watching >= 0
     Object.assign(this.rig, { lookX: this.input.look.x + this.debugLook, lookY: this.input.look.y, behind: this.input.look.behind })
     const eye = this.phase === 'menu' && !this.debugView ? this.rig.orbit(p, this.spec.cg, stage.origin, this.time) : this.rig.update(p, this.spec.cg, stage.origin, dt, this.time)
     parts.view.update(this.traffic, eye, [{ x: p.x, y: p.y - this.spec.cg, z: p.z, yaw: p.yaw, length: this.spec.length, width: this.spec.width }], live ? (t - 1) * TICK : 0, this.time, live ? dt : 0)
     this.eye = { x: eye.x, z: eye.z }
-    const at = watched ? this.online!.others.get(this.watching)!.s : this.v.s
+    const seen = watched ? this.online!.others.get(this.watching) : undefined, at = seen?.s ?? this.v.s
     // Build at most a little scenery per frame; more while nothing has been shown yet.
     const n = this.busy ? 6 : 1
     const a = parts.roadMesh.update(at, n), b = parts.tiles.update(eye.x, eye.z, n * 2), c = parts.side.update(at, n), d = parts.trees.update(eye.x, eye.z, this.rig.heading, n * 2)
     this.busy = a || b || c || d
-    if (this.phase !== 'menu') this.hud.update(this.v, this.spec, this.road, { speed: p.speed, rpm: p.rpm, gear: p.gear, s: at }, this.clock, this.started, this.to, this.run !== 'free')
+    if (this.phase !== 'menu') this.hud.update(this.spec, this.road, { speed: p.speed, rpm: p.rpm, gear: p.gear, s: at, damage: seen?.damage ?? this.v.damage, out: seen?.out ?? this.v.eliminated }, this.clock, this.started, this.to, this.run !== 'free')
     if (this.online && this.phase !== 'menu') this.rank(this.online)
     this.sound(p, inside, live)
     stage.scene.render()
@@ -349,18 +392,20 @@ export class Game {
       if (done && !this.finishers.includes(i)) this.finishers.push(i)
       return { i, name: p.name, me, s, out, done, left: p.left || o?.left }
     }).sort((a, b) => a.done || b.done ? (a.done ? this.finishers.indexOf(a.i) : 99) - (b.done ? this.finishers.indexOf(b.i) : 99) : b.s - a.s)
-    this.hud.standings(rows.map(r => ({ name: r.name, me: r.me, note: r.done ? 'Finished' : r.left ? 'Left' : r.out ? 'Out' : r === rows[0] ? '' : `+${Math.round(Math.max(0, Math.min(rows[0].s, this.to) - r.s))} m` })))
+    this.order = rows.map(r => r.i)
+    this.hud.standings(rows.map(r => ({ index: r.i, name: r.name, me: r.me, seen: r.i === this.watching, note: r.done ? 'Finished' : r.left ? 'Left' : r.out ? 'Out' : r === rows[0] ? '' : `+${Math.round(Math.max(0, Math.min(rows[0].s, this.to) - r.s))} m` })), this.spectating)
   }
   private finishers: number[] = []
+  private order: number[] = []
 
   private eye = { x: 0, z: 0 }
 
   private sound(p: Pose, inside: boolean, live: boolean) {
-    const v = this.v
-    const near = this.traffic.cars.map(c => ({ c, gap: Math.hypot(c.s - v.s, c.d - v.d) })).filter(o => o.gap < 55).sort((x, y) => x.gap - y.gap).slice(0, 2)
-      .map(({ c, gap }) => ({ distance: gap, pan: (c.d - v.d) / 12, speed: Math.abs(c.v * c.dir - p.speed) * 0.7 + c.v * 0.3, heavy: KINDS[c.kind].length > 10 }))
+    const v = this.v, seen = this.watching >= 0 ? this.online?.others.get(this.watching) : undefined, here = seen ?? v
+    const near = this.traffic.cars.map(c => ({ c, gap: Math.hypot(c.s - here.s, c.d - here.d) })).filter(o => o.gap < 55).sort((x, y) => x.gap - y.gap).slice(0, 2)
+      .map(({ c, gap }) => ({ distance: gap, pan: (c.d - here.d) / 12, speed: Math.abs(c.v * c.dir - p.speed) * 0.7 + c.v * 0.3, heavy: KINDS[c.kind].length > 10 }))
     this.audio.update({
-      rpm: v.rpm, load: v.shifting > 0 ? 0.15 : v.throttle * (v.eliminated ? 0 : 1), speed: Math.abs(p.speed), skid: Math.max(...v.wheels.map(w => w.skid)), inside, wet: weather.wet, paved: v.wheels[2].paved, near,
+      rpm: p.rpm, load: seen ? (seen.out || seen.brake > 0.05 ? 0.1 : 0.8) : v.shifting > 0 ? 0.15 : v.throttle * (v.eliminated ? 0 : 1), speed: Math.abs(p.speed), skid: seen ? 0 : Math.max(...v.wheels.map(w => w.skid)), inside, wet: weather.wet, paved: !!seen || v.wheels[2].paved, near,
     }, live && this.phase !== 'menu')
   }
 

@@ -1,5 +1,12 @@
 # Changelog
 
+## Watching, 30 December 2026
+
+- Join a race only to watch, also while it is running.
+- Choose the driver, look around freely, and use roadside, helicopter or automatic cameras.
+- The sound and the car display now belong to the car that is shown.
+- The lettering on lorries reads forwards on both sides.
+
 ## Online races, 30 December 2026
 
 - Race up to eight friends over an invite link. The server runs the physics, and your own car still reacts at once.

@@ -188,15 +188,17 @@ export function unpackState(a: number[]): VehicleState {
 }
 
 /** What others need to draw a player's car. */
-export type Other = { index: number; x: number; y: number; z: number; yaw: number; pitch: number; roll: number; vx: number; vz: number; yawRate: number; steer: number; rpm: number; gear: number; brake: number; s: number; d: number; speed: number; out: boolean; finished: boolean; left: boolean }
+export type Other = { index: number; x: number; y: number; z: number; yaw: number; pitch: number; roll: number; vx: number; vz: number; yawRate: number; steer: number; rpm: number; gear: number; brake: number; s: number; d: number; speed: number; out: boolean; finished: boolean; left: boolean; damage: Damage }
 const round = (n: number, k: number) => Math.round(n * k)
 export function packOther(p: Player, index: number): number[] {
   const { v } = p
-  return [index, round(v.x, 1000), round(v.y, 1000), round(v.z, 1000), round(v.yaw, 1e4), round(v.pitch, 1e4), round(v.roll, 1e4), round(v.vx, 100), round(v.vz, 100), round(v.yawRate, 1e3), round(v.steer, 1e3), round(v.rpm, 1), v.gear, round(v.brake, 10), round(v.s, 100), round(v.d, 100), round(forwardSpeed(v), 100), +v.eliminated + 2 * +(p.finish > 0) + 4 * +p.left]
+  return [index, round(v.x, 1000), round(v.y, 1000), round(v.z, 1000), round(v.yaw, 1e4), round(v.pitch, 1e4), round(v.roll, 1e4), round(v.vx, 100), round(v.vz, 100), round(v.yawRate, 1e3), round(v.steer, 1e3), round(v.rpm, 1), v.gear, round(v.brake, 10), round(v.s, 100), round(v.d, 100), round(forwardSpeed(v), 100), +v.eliminated + 2 * +(p.finish > 0) + 4 * +p.left,
+    ...[v.damage.front, v.damage.rear, v.damage.left, v.damage.right, Math.max(v.damage.engine, v.damage.cooling * 0.7)].map(h => round(h, 100))]
 }
 export const unpackOther = (a: number[]): Other => ({
   index: a[0], x: a[1] / 1000, y: a[2] / 1000, z: a[3] / 1000, yaw: a[4] / 1e4, pitch: a[5] / 1e4, roll: a[6] / 1e4, vx: a[7] / 100, vz: a[8] / 100, yawRate: a[9] / 1e3, steer: a[10] / 1e3,
   rpm: a[11], gear: a[12], brake: a[13] / 10, s: a[14] / 100, d: a[15] / 100, speed: a[16] / 100, out: (a[17] & 1) > 0, finished: (a[17] & 2) > 0, left: (a[17] & 4) > 0,
+  damage: { ...noDamage(), front: a[18] / 100, rear: a[19] / 100, left: a[20] / 100, right: a[21] / 100, engine: a[22] / 100 },
 })
 
 const KIND = Object.keys(KINDS) as Kind[]

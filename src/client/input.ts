@@ -1,10 +1,10 @@
 import { clamp } from '../shared/math.ts'
 import { idleControls, type Controls } from '../shared/vehicle.ts'
 
-export type Action = 'camera' | 'pause' | 'reset' | 'mute' | 'hud' | 'next'
+export type Action = 'camera' | 'pause' | 'reset' | 'mute' | 'hud' | 'next' | 'director' | `pick${number}`
 const KEYS: Record<string, string> = {
   KeyW: 'throttle', ArrowUp: 'throttle', KeyS: 'brake', ArrowDown: 'brake', KeyA: 'left', ArrowLeft: 'left', KeyD: 'right', ArrowRight: 'right',
-  Space: 'handbrake', KeyE: 'up', KeyQ: 'down', KeyC: 'camera', KeyB: 'behind', Escape: 'pause', KeyP: 'pause', KeyR: 'reset', KeyM: 'mute', KeyH: 'hud', KeyN: 'next', Tab: 'next',
+  Space: 'handbrake', KeyE: 'up', KeyQ: 'down', KeyC: 'camera', KeyB: 'behind', Escape: 'pause', KeyP: 'pause', KeyR: 'reset', KeyM: 'mute', KeyH: 'hud', KeyN: 'next', Tab: 'next', KeyT: 'director',
 }
 
 /** Keyboard and gamepad driving input. Keys are ramped so that a tap gives a small correction. */
@@ -21,15 +21,25 @@ export class Input {
   source: 'keyboard' | 'gamepad' = 'keyboard'
   readonly controls: Controls = idleControls()
   look = { x: 0, y: 0, behind: false }
+  /** Looking around with the mouse. While driving the view returns by itself. */
+  readonly drag = { x: 0, y: 0, held: false, stay: false }
 
-  constructor() {
+  constructor(view: HTMLElement) {
+    view.addEventListener('pointerdown', e => { if (this.active && e.button === 0) { this.drag.held = true; view.setPointerCapture(e.pointerId) } })
+    view.addEventListener('pointermove', e => {
+      if (!this.drag.held) return
+      this.drag.x = clamp(this.drag.x + e.movementX / 500, -1, 1); this.drag.y = clamp(this.drag.y + e.movementY / 500, -0.7, 0.7)
+    })
+    for (const end of ['pointerup', 'pointercancel']) view.addEventListener(end, () => { this.drag.held = false })
     window.addEventListener('keydown', e => {
+      const digit = /^Digit([1-8])$/.exec(e.code)
+      if (digit && this.active && !e.repeat) { this.onAction(`pick${+digit[1]}`); return }
       const k = KEYS[e.code]
       if (!k || e.repeat || e.metaKey || e.ctrlKey || (e.target as HTMLElement)?.closest?.('input,select,textarea')) return
       if (this.active) e.preventDefault()
       this.source = 'keyboard'
       if (k === 'up') this.shift = 1; else if (k === 'down') this.shift = -1
-      else if (k === 'camera' || k === 'pause' || k === 'reset' || k === 'mute' || k === 'hud' || k === 'next') this.onAction(k)
+      else if (k === 'camera' || k === 'pause' || k === 'reset' || k === 'mute' || k === 'hud' || k === 'next' || k === 'director') this.onAction(k)
       else this.held.add(k)
     })
     window.addEventListener('keyup', e => { const k = KEYS[e.code]; if (k) this.held.delete(k) })
@@ -67,7 +77,8 @@ export class Input {
       if (this.pressed(pad, 8, 'reset')) this.onAction('reset')
     }
     this.lookX += (lx - this.lookX) * Math.min(1, dt * 10); this.lookY += (ly - this.lookY) * Math.min(1, dt * 10)
-    this.look.x = this.lookX; this.look.y = this.lookY; this.look.behind = behind
+    if (!this.drag.held && !this.drag.stay) { const k = Math.exp(-dt * 6); this.drag.x *= k; this.drag.y *= k }
+    this.look.x = clamp(this.lookX + this.drag.x, -1, 1); this.look.y = clamp(this.lookY + this.drag.y, -1, 1); this.look.behind = behind
     return c
   }
 

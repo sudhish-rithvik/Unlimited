@@ -1,7 +1,8 @@
+import { Client } from '@colyseus/sdk'
 import { expect, test, type Browser, type Page } from '@playwright/test'
 
 /* Two real browsers against the real server. */
-type Hook = { autopilot: boolean; phase: string; watching: number; clock: number; v: { s: number; d: number; vx: number; vz: number; eliminated: boolean }; online?: { corrections: number; seq: number; others: Map<number, { s: number; x: number; z: number; out: boolean }>; error: { x: number; z: number }; room: unknown }; rivals: { pose(i: number): { x: number; z: number } | undefined }; now: { x: number; z: number } }
+type Hook = { rig: { view: string; heading: number }; autopilot: boolean; phase: string; watching: number; clock: number; v: { s: number; d: number; vx: number; vz: number; eliminated: boolean }; online?: { corrections: number; seq: number; others: Map<number, { s: number; x: number; z: number; out: boolean }>; error: { x: number; z: number }; room: unknown }; rivals: { pose(i: number): { x: number; z: number } | undefined }; now: { x: number; z: number } }
 const game = <T>(page: Page, f: (g: Hook) => T) => page.evaluate(`(${f.toString()})(window.__game)`) as Promise<T>
 
 async function open(page: Page, url: string, problems: string[]) {
@@ -92,5 +93,62 @@ test('a crashed player rides along in the other car', async ({ browser }) => {
   await b.getByRole('button', { name: 'Back to the lobby' }).click()
   await expect(b.getByRole('button', { name: 'Start race' })).toBeEnabled()
   await expect(b.locator('#seats li')).toHaveCount(1)
+  expect(problems).toEqual([])
+})
+
+test('a spectator joins a running race, chooses drivers and looks around', async ({ browser, baseURL }) => {
+  const problems: string[] = [], options = { viewport: { width: 960, height: 540 } }
+  const a = await browser.newContext(options).then(c => c.newPage())
+  await open(a, '/?q=low', problems)
+  await a.getByRole('button', { name: /Race with friends/ }).click()
+  await a.getByLabel('Your name').fill('Ada')
+  await a.getByRole('button', { name: 'Create lobby' }).click()
+  await expect(a.locator('#seats li')).toHaveCount(1)
+  const link = await a.getByLabel('Invite link').inputValue()
+  // The second car belongs to a player without a picture, who just stands there.
+  const idle = await new Client(baseURL!).joinById(new URL(link).searchParams.get('room')!, { name: 'Cy', paint: 'blue' })
+  for (const type of ['lobby', 's', 't']) idle.onMessage(type, () => {})
+  idle.send('me', { ready: true })
+  await a.getByRole('button', { name: 'Start race' }).click()
+  await expect.poll(() => game(a, g => g.phase), { timeout: 15_000 }).toBe('driving')
+  await game(a, g => { g.autopilot = true })
+
+  const b = await browser.newContext(options).then(c => c.newPage())
+  await open(b, `${link}&q=low`, problems)
+  await b.getByLabel('Your name').fill('Ben')
+  await b.getByRole('button', { name: 'Only watch' }).click()
+  await expect.poll(() => game(b, g => g.phase), { timeout: 10_000 }).toBe('driving')
+  await expect(b.locator('#standings li')).toHaveCount(2)
+  await expect(a.locator('#standings li')).toHaveCount(2)
+  // Ada leads, so key 1 shows Ada and a click on the second row shows Cy.
+  await b.keyboard.press('Digit1')
+  await expect.poll(() => game(b, g => g.watching)).toBe(0)
+  await expect(b.locator('#standings li.seen')).toContainText('Ada')
+  await b.locator('#standings li').nth(1).click()
+  await expect.poll(() => game(b, g => g.watching)).toBe(1)
+  await b.keyboard.press('KeyN')
+  await expect.poll(() => game(b, g => g.watching)).toBe(0)
+  const [own, seen] = await Promise.all([game(a, g => ({ x: g.now.x, z: g.now.z })), game(b, g => g.rivals.pose(0)!)])
+  expect(Math.hypot(own.x - seen.x, own.z - seen.z)).toBeLessThan(12)
+  // From the passenger seat, dragging turns the view and it stays there.
+  while (await game(b, g => g.rig.view) !== 'passenger') await b.keyboard.press('KeyC')
+  await b.waitForTimeout(400)
+  await b.screenshot({ path: 'test-results/seat.png' })
+  const before = await game(b, g => g.rig.heading)
+  await b.mouse.move(400, 250); await b.mouse.down(); await b.mouse.move(650, 250, { steps: 5 }); await b.mouse.up()
+  await b.waitForTimeout(500)
+  expect(Math.abs(Math.atan2(Math.sin(await game(b, g => g.rig.heading) - before), Math.cos(await game(b, g => g.rig.heading) - before)))).toBeGreaterThan(0.5)
+  await b.screenshot({ path: 'test-results/seat-look.png' })
+  await b.keyboard.press('KeyT')
+  await expect.poll(() => game(b, g => g.rig.view)).toBe('cinematic')
+  // The automatic cameras follow the car that moves.
+  expect(await game(b, g => g.watching)).toBe(0)
+  await b.waitForTimeout(700); await b.screenshot({ path: 'test-results/roadside.png' })
+  await expect.poll(() => game(b, g => g.rig.view), { timeout: 10_000 }).toBe('aerial')
+  await b.waitForTimeout(700); await b.screenshot({ path: 'test-results/aerial.png' })
+  // Everyone racing leaves: the spectator sees the result.
+  await idle.leave()
+  await a.keyboard.press('KeyP'); await a.getByRole('button', { name: 'Main menu' }).click()
+  await expect(b.getByRole('heading', { name: 'Race over' })).toBeVisible({ timeout: 10_000 })
   expect(problems).toEqual([])
 })
