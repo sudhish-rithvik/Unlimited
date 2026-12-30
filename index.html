@@ -1,0 +1,78 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="theme-color" content="#111317">
+  <title>Unlimited — A9 Autobahn Racing</title>
+  <meta name="description" content="Race from München to Nürnberg on the A9 in Unlimited, a browser-based Autobahn survival racer.">
+</head>
+<body>
+  <header class="topbar">
+    <button class="brand" id="home" aria-label="Unlimited home"><i class="brand-mark"></i> UNLIMITED<span>.</span></button>
+    <div class="header-right"><span class="build-tag"><i></i> PLAYABLE BUILD</span><button class="icon-button" id="sound" aria-label="Enable engine audio" title="Enable engine audio">♪ <span>OFF</span></button></div>
+  </header>
+  <main id="shell">
+    <section class="menu" id="menu">
+      <div class="stage">
+        <canvas id="world" aria-label="3D Autobahn race view"></canvas>
+        <div class="stage-shade"></div>
+        <div class="hero" id="hero">
+          <div class="stage-label"><span></span> BAVARIA, DE <b>/</b> AUTOBAHN A9</div>
+          <div class="hero-title"><p>DESTINATION RACE</p><h1>THE<br> <em>AUTOBAHN.</em></h1><div class="subtitle">München <span>⟶</span> Nürnberg</div></div>
+          <div class="stage-bottom"><span><strong>34.0</strong> KM</span><span><strong>1:5</strong> SCALE*</span><span><strong>08</strong> GRID</span><small>*APPROX.</small></div>
+        </div>
+        <div class="hud" id="hud" hidden>
+          <div class="race-top">
+            <div class="timing"><span id="race-timer">00:00</span><small>RACE TIME</small></div>
+            <div class="progress"><div><span>MÜNCHEN</span><span>NÜRNBERG</span></div><progress id="progress" max="34000" value="0"></progress><span id="remaining">34.0 KM TO GO</span></div>
+            <button class="small-button" id="exit">LEAVE</button>
+          </div>
+          <ol id="leaderboard" class="board" aria-label="Leaderboard"></ol>
+          <div id="countdown" class="countdown" hidden></div>
+          <div id="event" class="event" aria-live="polite"></div>
+          <div id="watch" class="watch" hidden><p id="watching"></p><button id="previous" aria-label="Previous driver">‹</button><button id="camera">PASSENGER VIEW</button><button id="next" aria-label="Next driver">›</button></div>
+          <div class="race-bottom"><div class="damage"><p>VEHICLE CONDITION</p><div id="condition"></div></div><div class="speedometer"><strong id="speed">000</strong><small>KM/H</small></div></div>
+        </div>
+        <div id="results" class="results" hidden>
+          <div class="result-card">
+            <p class="eyebrow">A9 / RACE COMPLETE</p><h2 id="winner"></h2><p id="result-detail"></p><ol id="standings"></ol>
+            <button class="action primary" id="return">BACK TO GARAGE <span>↗</span></button>
+          </div>
+        </div>
+      </div>
+      <aside class="garage" id="garage">
+        <div class="garage-head"><p class="eyebrow">A9 / MÜNCHEN–NÜRNBERG</p><h2>Race setup</h2></div>
+        <div class="route-card">
+          <canvas id="route" width="330" height="102" aria-label="Route map from Munich to Nuremberg"></canvas>
+          <div><span><i></i> MÜNCHEN</span><span><i></i> NÜRNBERG</span></div>
+        </div>
+        <div class="label-row"><label for="driver-name">DRIVER NAME</label><span>22 MAX</span></div>
+        <input id="driver-name" autocomplete="nickname" maxlength="22" placeholder="Driver">
+        <div class="label-row"><span>SELECT VEHICLE</span><span id="car-index">01 / 04</span></div>
+        <div class="car-picker">
+          <button id="prev-car" aria-label="Previous car">‹</button>
+          <div><small id="car-type"></small><strong id="car-name"></strong><span id="car-spec"></span></div>
+          <button id="next-car" aria-label="Next car">›</button>
+        </div>
+        <div class="swatches" id="swatches" aria-label="Select vehicle"></div>
+        <div class="actions" id="actions">
+          <button id="practice" class="action primary">SOLO PRACTICE <span>↗</span></button>
+          <button id="multiplayer" class="action secondary">CREATE PRIVATE LOBBY <span>＋</span></button>
+        </div>
+        <section id="lobby" hidden>
+          <p class="label-row"><span>PRIVATE LOBBY</span><span id="room-count"></span></p>
+          <ul id="members"></ul>
+          <button id="share" class="action secondary">COPY INVITE LINK <span>⧉</span></button>
+          <input id="invite" aria-label="Invite link" readonly hidden>
+          <button id="start" class="action primary">START RACE <span>↗</span></button>
+          <button id="leave" class="text-button">LEAVE LOBBY</button>
+        </section>
+        <p class="notice" id="notice" role="status" hidden></p>
+      </aside>
+    </section>
+    <footer class="footer"><div class="controls"><span><kbd>W</kbd> THROTTLE</span><span><kbd>S</kbd> BRAKE</span><span><kbd>A</kbd> <kbd>D</kbd> STEER</span><span><kbd>C</kbd> CAMERA</span></div><a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">© OpenStreetMap contributors ↗</a></footer>
+  </main>
+  <script type="module" src="/src/main.ts"></script>
+</body>
+</html>
