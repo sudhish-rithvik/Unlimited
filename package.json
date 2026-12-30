@@ -14,7 +14,7 @@
     "dev": "vite --host 0.0.0.0",
     "check": "tsc --noEmit",
     "build": "vite build",
-    "start": "tsx server/index.ts"
+    "start": "node server/index.ts"
   },
   "devDependencies": {
     "@playwright/test": "^1.66.1",
