@@ -4,6 +4,8 @@ Up to eight players race over a private invite link. The server decides everythi
 
 **Playing.** Choose *Race with friends*, send the invite link, and start when everyone is ready. The address in the link must be reachable by every player. A `localhost` link works only on the same computer. Over the internet, host the server behind HTTPS with WebSocket support.
 
+**Best times.** The server keeps finish times of online races in `data/times.sqlite` (`TIMES_DB` sets another place). Times driven alone stay in the player's browser.
+
 **Server** (`server/race-room.ts`, rules in `src/shared/session.ts`). It runs vehicles, traffic, contacts, damage and finishing at 60 Hz. A browser cannot move its car faster by sending more inputs, because each one uses up server time. Out-of-range input is clamped.
 
 **Browser** (`src/client/online.ts`). The own car reacts at once. Each server message names the last input it used. If the server's result differs, the browser puts the car there, runs the newer inputs again and fades the difference out of view. Traffic and other players are drawn ahead to the same moment.

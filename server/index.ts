@@ -3,6 +3,7 @@ import { resolve } from 'node:path'
 import { Room, Server, type Client } from '@colyseus/core'
 import { WebSocketTransport } from '@colyseus/ws-transport'
 import { RaceRoom } from './race-room.ts'
+import { times } from './times.ts'
 import { addDriver, advance, CAPACITY, cars, newRace, start, STEP, type Input } from '../src/race.ts'
 
 class HighwayRoom extends Room {
@@ -79,6 +80,7 @@ const game = new Server({
   express: (app: ReturnType<WebSocketTransport["getExpressApp"]>) => {
     app.get('/', (_req, res) => res.sendFile(resolve(dist, 'index.html')))
     app.get('/prototype.html', (_req, res) => res.sendFile(resolve(dist, 'prototype.html')))
+    app.get('/api/times/:run', (req, res) => { const { run } = req.params; if (run !== 'sprint' && run !== 'full') { res.status(404).end(); return } res.set('Cache-Control', 'no-store').json(times.best(run)) })
     // Built scripts carry a content hash in their name; maps, models and textures keep theirs and are revalidated.
     app.get(/^\/(assets|models|textures|routes)\/(.+)$/, (req, res) => {
       const hashed = req.params[0] === 'assets'

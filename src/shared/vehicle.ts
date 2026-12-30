@@ -10,16 +10,19 @@ export type CarSpec = {
   front: number; cg: number
   torque: [number, number][]; idle: number; redline: number; gears: number[]; final: number; shift: number
   drag: number; lift: number; grip: number; brakes: number; spring: number; steer: number
+  /** Results of the simulation, checked by a test: seconds and metres. */
+  measured: { to100: number; to200: number; stop: number }
 }
 
 /** Player cars. Figures describe original designs, not production vehicles. */
 export const CARS: CarSpec[] = [
   {
-    id: 'concept', name: 'Isar GT-R', category: 'Luxury coupé', drive: 'rwd',
+    id: 'concept', name: 'Isar 710', category: 'Luxury coupé', drive: 'rwd',
     mass: 1560, length: 4.36, width: 2.22, height: 1.15, wheelbase: 2.8, track: 1.96, radius: 0.384, front: 0.46, cg: 0.44,
     torque: [[900, 380], [1800, 610], [2600, 710], [5200, 710], [6400, 640], [7200, 540]], idle: 850, redline: 7200,
     gears: [3.9, 2.45, 1.72, 1.29, 1.02, 0.82, 0.66], final: 3.2, shift: 0.09,
     drag: 0.62, lift: 0.75, grip: 1.16, brakes: 1.15, spring: 1.9, steer: 0.62,
+    measured: { to100: 4.5, to200: 11.2, stop: 35.8 },
   },
 ]
 

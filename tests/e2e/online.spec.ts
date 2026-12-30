@@ -24,7 +24,7 @@ async function pair(browser: Browser, problems: string[]) {
   await a.getByLabel('Your name').fill('Ada')
   await a.getByRole('button', { name: 'Create lobby' }).click()
   await expect(a.locator('#seats li')).toHaveCount(1)
-  const link = await a.getByLabel('Invite link').inputValue()
+  const link = await a.getByLabel('Invite link', { exact: true }).inputValue()
   await open(b, `${link}&q=low`, problems)
   await b.getByLabel('Your name').fill('Ben')
   await b.getByRole('button', { name: 'Join race' }).click()
@@ -47,6 +47,8 @@ test('two players meet by invite, race and see each other', async ({ browser }) 
   // Each browser shows the other car close to where that player sees it.
   const [own, seen] = await Promise.all([game(b, g => ({ x: g.now.x, z: g.now.z })), game(a, g => g.rivals.pose(1)!)])
   expect(Math.hypot(own.x - seen.x, own.z - seen.z)).toBeLessThan(12)
+  await expect(a.locator('#place')).toHaveText('1/2'); await expect(b.locator('#place')).toHaveText('2/2'); await expect(a.locator('#link-text')).toHaveText(/^\d+ ms$/)
+  await a.screenshot({ path: 'test-results/online.png' })
   // Undisturbed driving needs hardly any corrections.
   const fixes = await game(a, g => ({ n: g.online!.corrections, seq: g.online!.seq }))
   console.log(`corrections ${fixes.n} in ${fixes.seq} inputs`)
@@ -104,7 +106,7 @@ test('a spectator joins a running race, chooses drivers and looks around', async
   await a.getByLabel('Your name').fill('Ada')
   await a.getByRole('button', { name: 'Create lobby' }).click()
   await expect(a.locator('#seats li')).toHaveCount(1)
-  const link = await a.getByLabel('Invite link').inputValue()
+  const link = await a.getByLabel('Invite link', { exact: true }).inputValue()
   // The second car belongs to a player without a picture, who just stands there.
   const idle = await new Client(baseURL!).joinById(new URL(link).searchParams.get('room')!, { name: 'Cy', paint: 'blue' })
   for (const type of ['lobby', 's', 't']) idle.onMessage(type, () => {})
@@ -114,7 +116,10 @@ test('a spectator joins a running race, chooses drivers and looks around', async
   await game(a, g => { g.autopilot = true })
 
   const b = await browser.newContext(options).then(c => c.newPage())
-  await open(b, `${link}&q=low`, problems)
+  // Joining by code instead of opening the link.
+  await open(b, '/?q=low', problems)
+  await b.getByRole('button', { name: /Race with friends/ }).click()
+  await b.getByLabel(/^Code or invite link/).fill(new URL(link).searchParams.get('room')!)
   await b.getByLabel('Your name').fill('Ben')
   await b.getByRole('button', { name: 'Only watch' }).click()
   await expect.poll(() => game(b, g => g.phase), { timeout: 10_000 }).toBe('driving')

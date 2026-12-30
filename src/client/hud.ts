@@ -18,8 +18,9 @@ export class Hud {
   }
   count(value: string) { this.text('count', value) }
 
-  update(spec: CarSpec, road: Road, shown: { speed: number; rpm: number; gear: number; s: number; damage: Damage; out: boolean }, time: number, from: number, to: number, timed: boolean) {
+  update(spec: CarSpec, road: Road, shown: { speed: number; rpm: number; gear: number; s: number; damage: Damage; out: boolean }, time: number, from: number, to: number, timed: boolean, others: { s: number; d: number }[]) {
     if (this.frame++ % 2) return
+    if (this.frame % 6 === 1) this.navigate(road, shown.s, others)
     this.gauge(shown, spec)
     this.text('time', timed ? clock(time) : 'Free drive')
     const { s } = shown, left = Math.max(0, to - s)
@@ -35,6 +36,29 @@ export class Hud {
     }
     const limit = road.limit(s); this.text('limit', limit ? String(limit) : '')
     this.condition(shown.damage, shown.out)
+  }
+
+  private readonly map = ($<HTMLCanvasElement>('map')).getContext('2d')!
+  toggle() { $('hud').classList.toggle('bare') }
+
+  /** Place in the race and quality of the connection. */
+  online(place: number, of: number, ping: number) {
+    this.text('place', place ? `${place}/${of}` : '')
+    const bars = !ping ? 0 : ping < 60 ? 4 : ping < 110 ? 3 : ping < 200 ? 2 : Number.isFinite(ping) ? 1 : 0
+    const key = `${bars}/${Number.isFinite(ping) ? Math.round(ping / 5) : 'x'}`; if (this.shown.link === key) return
+    this.shown.link = key; $('link').dataset.bars = String(bars); $('link-text').textContent = !ping ? '' : Number.isFinite(ping) ? `${Math.max(1, Math.round(ping))} ms` : 'No answer'
+  }
+
+  /** Navigation: the road from 120 m behind to 1.1 km ahead, driving direction up. */
+  private navigate(road: Road, s: number, others: { s: number; d: number }[]) {
+    const g = this.map, w = 300, h = 300, from = Math.max(0, s - 120), to = Math.min(road.length, s + 1100), here = road.frame(s), k = 0.225
+    const at = (q: { x: number; z: number }) => { const dx = q.x - here.x, dz = q.z - here.z; return [w / 2 + (dx * here.tz - dz * here.tx) * k, h - 40 - (dx * here.tx + dz * here.tz) * k] as const }
+    g.clearRect(0, 0, w, h); g.lineCap = g.lineJoin = 'round'
+    for (const [width, colour] of [[17, 'rgba(8,10,13,.62)'], [9, '#e9ecee']] as const) { g.lineWidth = width; g.strokeStyle = colour; g.beginPath(); for (let q = from; q <= to; q += 20) g.lineTo(...at(road.frame(q))); g.stroke() }
+    for (const e of road.data.exits) if (e.s > from && e.s < to) { const [x, y] = at(road.frame(e.s)); g.fillStyle = '#0b4aa2'; g.strokeStyle = '#fff'; g.lineWidth = 3; g.beginPath(); g.arc(x, y, 9, 0, 7); g.fill(); g.stroke() }
+    const dot = (q: { s: number }, colour: string, r: number) => { if (q.s < from || q.s > to) return; const [x, y] = at(road.frame(q.s)); g.fillStyle = colour; g.strokeStyle = '#0b0d10'; g.lineWidth = 3; g.beginPath(); g.arc(x, y, r, 0, 7); g.fill(); g.stroke() }
+    for (const o of others) dot(o, '#ff4b36', 9)
+    dot({ s }, '#ffb21a', 11)
   }
 
   onPick: (index: number) => void = () => {}

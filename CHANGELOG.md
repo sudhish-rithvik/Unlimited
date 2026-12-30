@@ -1,5 +1,13 @@
 # Changelog
 
+## Menus and display, 30 December 2026
+
+- New screens: garage, settings and best times. Every key can be changed, and settings also open from the pause sheet.
+- Join a lobby by code, not only by link.
+- The display shows race position, connection quality and the road ahead. H hides it.
+- Anti-lock brakes, traction control and stability control can be switched off.
+- The car is now called Isar 710. Its old name resembled a real model.
+
 ## Watching, 30 December 2026
 
 - Join a race only to watch, also while it is running.

@@ -7,10 +7,10 @@ import { TICK, type Assists, type CarSpec, type Controls, type Impact, type Vehi
 
 export type Seat = { id: string; name: string; paint: string; ready: boolean; connected: boolean; left: boolean; finish: number; out: boolean; s: number; top: number; hits: number }
 export type Lobby = { phase: 'lobby' | 'countdown' | 'race' | 'results'; host: string; run: Run; density: number; order: number[]; watchers: string[]; players: Seat[] }
-export type Me = { name: string; paint: string; automatic: boolean; steering: number }
+export type Me = { name: string; paint: string; automatic: boolean; steering: number; abs: boolean; tc: boolean; esc: boolean }
 type Snapshot = [tick: number, phase: 0 | 1 | 2, time: number, ack: number, own: number[], penalty: number, others: number[][], hits: Hit[]]
 
-const endpoint = (import.meta.env.VITE_RACE_SERVER as string | undefined) || (import.meta.env.DEV ? `${location.protocol}//${location.hostname}:3000` : location.origin)
+export const endpoint = (import.meta.env.VITE_RACE_SERVER as string | undefined) || (import.meta.env.DEV ? `${location.protocol}//${location.hostname}:3000` : location.origin)
 
 /**
  * The browser's side of a race. The own car reacts at once: every input is applied here and sent on, and the
@@ -26,6 +26,10 @@ export class Online {
   /** Estimated server tick at which the latest input will be used. */
   now = 0
   corrections = 0
+  /** Milliseconds to the server and back; 0 until known, Infinity without an answer. */
+  ping = 0
+  private heard = 0
+  private readonly timer: number
   /** Drawn offset of the own car, which fades after a correction. */
   readonly error = { x: 0, z: 0, yaw: 0 }
   onLobby: (l: Lobby) => void = () => {}
@@ -55,7 +59,10 @@ export class Online {
     room.onMessage('s', (s: Snapshot) => { this.latest = s; if (s[7].length) this.onHits(s[7]) })
     room.onMessage('t', (t: [number, ...number[][]]) => { this.cars = t })
     room.onDrop(() => this.onDrop(true)); room.onReconnect(() => this.onDrop(false))
-    room.onLeave(code => this.onEnd(code === 4000 ? '' : 'The connection to the race was lost.'))
+    room.onLeave(code => { clearInterval(this.timer); this.onEnd(code === 4000 ? '' : 'The connection to the race was lost.') })
+    room.onMessage('pong', (at: number) => { const ms = performance.now() - at; this.heard = performance.now(); this.ping = this.ping && Number.isFinite(this.ping) ? lerp(this.ping, ms, 0.3) : ms })
+    this.heard = performance.now()
+    this.timer = window.setInterval(() => { if (performance.now() - this.heard > 4000) this.ping = Infinity; room.send('ping', performance.now()) }, 1000)
     room.send('hello')
   }
 
@@ -64,7 +71,7 @@ export class Online {
   get spectator() { return !!this.lobby && this.index < 0 }
   get hosting() { return this.lobby?.host === this.room.sessionId }
   send(type: string, data?: unknown) { this.room.send(type, data) }
-  leave() { this.onEnd = () => {}; void this.room.leave() }
+  leave() { this.onEnd = () => {}; clearInterval(this.timer); void this.room.leave() }
 
   /** Applies news from the server and returns the state to go on from. */
   receive(v: VehicleState, traffic: Traffic, assists: Assists): VehicleState {

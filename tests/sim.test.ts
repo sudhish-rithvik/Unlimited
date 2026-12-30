@@ -159,3 +159,18 @@ test('with steering help the car launches straight on a sloping road', () => {
     assert.ok(Math.abs(v.yaw - yaw) < 0.03, `turned ${(v.yaw - yaw).toFixed(3)} rad at ${s} m`)
   }
 })
+
+test('the figures shown in the garage are what the simulation reaches', () => {
+  for (const spec of CARS) {
+    let v = createVehicle(spec, terrain, 6900, road.laneCentre(1))
+    const step = (c: Partial<ReturnType<typeof idleControls>>) => stepVehicle(v, spec, { ...idleControls(), ...c }, defaultAssists(), terrain)
+    let t = 0, to100 = 0
+    while (forwardSpeed(v) * 3.6 < 200 && t < 60) { step({ throttle: 1 }); t += 1 / 60; if (!to100 && forwardSpeed(v) * 3.6 >= 100) to100 = t }
+    assert.ok(Math.abs(to100 - spec.measured.to100) < 0.3, `0 to 100: ${to100.toFixed(2)}`); assert.ok(Math.abs(t - spec.measured.to200) < 0.7, `0 to 200: ${t.toFixed(2)}`)
+    v = createVehicle(spec, terrain, 6900, road.laneCentre(1))
+    while (forwardSpeed(v) * 3.6 < 100) step({ throttle: 1 })
+    const from = { x: v.x, z: v.z }
+    while (forwardSpeed(v) > 0.3) step({ brake: 1 })
+    const stop = Math.hypot(v.x - from.x, v.z - from.z); assert.ok(Math.abs(stop - spec.measured.stop) < 2, `100 to 0: ${stop.toFixed(1)}`)
+  }
+})

@@ -1,14 +1,18 @@
 import { clamp } from '../shared/math.ts'
 import { idleControls, type Controls } from '../shared/vehicle.ts'
 
+/** Actions whose key can be chosen. The arrow keys always steer, too. */
+export const BINDABLE = { throttle: 'Throttle', brake: 'Brake, reverse', left: 'Steer left', right: 'Steer right', handbrake: 'Handbrake', up: 'Gear up', down: 'Gear down', camera: 'Camera', behind: 'Look back', reset: 'Back on road', next: 'Next driver', director: 'Automatic cameras', mute: 'Sound on or off', hud: 'Hide display', pause: 'Pause' }
+export type Bindable = keyof typeof BINDABLE
+export const DEFAULT_KEYS: Record<Bindable, string> = { throttle: 'KeyW', brake: 'KeyS', left: 'KeyA', right: 'KeyD', handbrake: 'Space', up: 'KeyE', down: 'KeyQ', camera: 'KeyC', behind: 'KeyB', reset: 'KeyR', next: 'KeyN', director: 'KeyT', mute: 'KeyM', hud: 'KeyH', pause: 'KeyP' }
+const FIXED: Record<string, string> = { ArrowUp: 'throttle', ArrowDown: 'brake', ArrowLeft: 'left', ArrowRight: 'right', Escape: 'pause', Tab: 'next' }
+export const keyName = (code: string) => code.replace(/^Key|^Digit/, '').replace(/^Arrow/, 'Arrow ').replace(/^(Shift|Control)(Left|Right)$/, '$2 $1').replace(/^Numpad/, 'Num ')
+
 export type Action = 'camera' | 'pause' | 'reset' | 'mute' | 'hud' | 'next' | 'director' | `pick${number}`
-const KEYS: Record<string, string> = {
-  KeyW: 'throttle', ArrowUp: 'throttle', KeyS: 'brake', ArrowDown: 'brake', KeyA: 'left', ArrowLeft: 'left', KeyD: 'right', ArrowRight: 'right',
-  Space: 'handbrake', KeyE: 'up', KeyQ: 'down', KeyC: 'camera', KeyB: 'behind', Escape: 'pause', KeyP: 'pause', KeyR: 'reset', KeyM: 'mute', KeyH: 'hud', KeyN: 'next', Tab: 'next', KeyT: 'director',
-}
 
 /** Keyboard and gamepad driving input. Keys are ramped so that a tap gives a small correction. */
 export class Input {
+  private keys: Record<string, string> = {}
   private readonly held = new Set<string>()
   private readonly pads = new Set<string>()
   private steer = 0
@@ -24,7 +28,10 @@ export class Input {
   /** Looking around with the mouse. While driving the view returns by itself. */
   readonly drag = { x: 0, y: 0, held: false, stay: false }
 
+  bind(chosen: Record<Bindable, string>) { this.keys = { ...FIXED, ...Object.fromEntries(Object.entries(chosen).map(([action, code]) => [code, action])) }; this.held.clear() }
+
   constructor(view: HTMLElement) {
+    this.bind(DEFAULT_KEYS)
     view.addEventListener('pointerdown', e => { if (this.active && e.button === 0) { this.drag.held = true; view.setPointerCapture(e.pointerId) } })
     view.addEventListener('pointermove', e => {
       if (!this.drag.held) return
@@ -34,7 +41,7 @@ export class Input {
     window.addEventListener('keydown', e => {
       const digit = /^Digit([1-8])$/.exec(e.code)
       if (digit && this.active && !e.repeat) { this.onAction(`pick${+digit[1]}`); return }
-      const k = KEYS[e.code]
+      const k = this.keys[e.code]
       if (!k || e.repeat || e.metaKey || e.ctrlKey || (e.target as HTMLElement)?.closest?.('input,select,textarea')) return
       if (this.active) e.preventDefault()
       this.source = 'keyboard'
@@ -42,7 +49,7 @@ export class Input {
       else if (k === 'camera' || k === 'pause' || k === 'reset' || k === 'mute' || k === 'hud' || k === 'next' || k === 'director') this.onAction(k)
       else this.held.add(k)
     })
-    window.addEventListener('keyup', e => { const k = KEYS[e.code]; if (k) this.held.delete(k) })
+    window.addEventListener('keyup', e => { const k = this.keys[e.code]; if (k) this.held.delete(k) })
     window.addEventListener('blur', () => this.held.clear())
   }
 

@@ -2,14 +2,16 @@ import './style.css'
 import { PAINTS } from './client/heroCar.ts'
 import { Game, type Run, type Settings } from './client/game.ts'
 import { Online, type Lobby } from './client/online.ts'
+import { DEFAULT_KEYS } from './client/input.ts'
+import { bestTime, garage, keepTime, keySettings, showTimes } from './client/panels.ts'
 import { $, clock, drawRoute } from './client/hud.ts'
 
 const query = new URLSearchParams(location.search)
 const STORE = 'unlimited.settings'
-const defaults: Settings = { paint: 'carmine', sky: 'evening', traffic: 1, quality: 'high', steering: 1, automatic: true, volume: 0.7 }
+const defaults: Settings = { paint: 'carmine', sky: 'evening', traffic: 1, quality: 'high', steering: 1, automatic: true, abs: true, tc: true, esc: true, volume: 0.7, keys: DEFAULT_KEYS }
 let saved: Partial<Settings> = {}
 try { saved = JSON.parse(localStorage.getItem(STORE) ?? '{}') as Partial<Settings> } catch { /* first visit or blocked storage */ }
-const settings: Settings = { ...defaults, ...saved }
+const settings: Settings = { ...defaults, ...saved, keys: { ...DEFAULT_KEYS, ...saved.keys } }
 if (query.has('q')) settings.quality = query.get('q') as Settings['quality']
 if (query.has('sky')) settings.sky = query.get('sky') as Settings['sky']
 const store = () => { try { localStorage.setItem(STORE, JSON.stringify(settings)) } catch { /* storage is optional */ } }
@@ -24,7 +26,7 @@ async function main() {
   progress(1, 'Ready')
   $('loading').hidden = true
   const { road } = game
-  $('gpu').textContent = game.stage.gpu
+  $('gpu').textContent = `Drawn with ${game.stage.gpu}.`
   $('route-facts').textContent = `${(road.length / 1000).toFixed(1)} km, compressed from ${road.data.realKm} km of the real motorway`
   $('credits').textContent = `${road.data.attribution} · Car: "Car Concept" by Eric Chadwick, © 2024 Darmstadt Graphics Group (CC BY 4.0), modified`
   drawRoute($<HTMLCanvasElement>('route-map'), road)
@@ -33,14 +35,14 @@ async function main() {
     const el = $<HTMLSelectElement>(id); el.value = value
     el.addEventListener('change', () => { const reload = change(el.value); store(); if (reload) { query.delete('q'); query.delete('sky'); location.search = query.toString() } else game.apply(settings) })
   }
-  for (const name of Object.keys(PAINTS)) $('set-paint').append(new Option(name[0].toUpperCase() + name.slice(1), name))
-  select('set-paint', settings.paint, v => { settings.paint = v as Settings['paint']; return false })
+  garage(game.spec, settings, () => { store(); game.apply(settings) })
+  keySettings(game.input, settings, store)
   // These rebuild materials or buffers, so the page starts again with the new choice.
   select('set-sky', settings.sky, v => { settings.sky = v as Settings['sky']; return true })
   select('set-quality', settings.quality, v => { settings.quality = v as Settings['quality']; return true })
   select('set-traffic', String(settings.traffic), v => { settings.traffic = +v; return false })
   select('set-steer', String(settings.steering), v => { settings.steering = +v; return false })
-  select('set-gears', settings.automatic ? 'auto' : 'manual', v => { settings.automatic = v === 'auto'; return false })
+  for (const [id, key] of [['set-gears', 'automatic'], ['set-abs', 'abs'], ['set-tc', 'tc'], ['set-esc', 'esc']] as const) select(id, String(settings[key]), v => { settings[key] = v === 'true'; return false })
   const volume = $<HTMLInputElement>('set-volume'); volume.value = String(settings.volume)
   volume.addEventListener('input', () => { settings.volume = +volume.value; store(); game.apply(settings) })
 
@@ -50,6 +52,25 @@ async function main() {
     $('menu').hidden = false; $('hud').hidden = $('sheet').hidden = $('lobby').hidden = $('standings').hidden = true
     if (query.has('room')) { query.delete('room'); history.replaceState(null, '', `${location.pathname}${query.size ? `?${query}` : ''}`) }
   }
+  // Garage, settings and best times open over the menu, the settings also over the pause sheet.
+  const open = (id: string) => {
+    const running = game.phase !== 'menu'
+    for (const p of document.querySelectorAll<HTMLElement>('.panel')) p.hidden = p.id !== id
+    if (id) $(id).classList.toggle('over', running)
+    if (id === 'settings') {
+      for (const k of ['set-quality', 'set-sky']) $<HTMLSelectElement>(k).disabled = running
+      for (const k of ['set-steer', 'set-gears', 'set-abs', 'set-tc', 'set-esc']) $<HTMLSelectElement>(k).disabled = !!online
+      $('settings-note').textContent = online ? 'Driving help stays as it was in the lobby. Quality and light can be changed in the main menu.' : running ? 'Quality and light can be changed in the main menu.' : ''
+    }
+    if (id === 'times') void showTimes('sprint')
+    if (id) { if (!running) $('menu').hidden = true; $(id).querySelector<HTMLElement>('button, select')?.focus() }
+    else if (!running) $('menu').hidden = false
+  }
+  for (const b of document.querySelectorAll<HTMLElement>('[data-open]')) b.addEventListener('click', () => open(b.dataset.open!))
+  for (const b of document.querySelectorAll<HTMLElement>('[data-close]')) b.addEventListener('click', () => open(''))
+  for (const b of document.querySelectorAll<HTMLElement>('[data-times]')) b.addEventListener('click', () => void showTimes(b.dataset.times as Run))
+  window.addEventListener('keydown', e => { if (e.code === 'Escape' && document.querySelector('.panel:not([hidden])') && !document.querySelector('.key.wait')) { e.stopImmediatePropagation(); open('') } }, true)
+
   const go = (run: Run) => {
     last = run
     void game.audio.start().catch(error => console.warn('Sound is unavailable.', error))
@@ -61,20 +82,28 @@ async function main() {
     $('sheet-title').textContent = title; $('sheet-text').textContent = text
     $('sheet-list').replaceChildren(...rows.flatMap(([a, b]) => { const dt = document.createElement('dt'), dd = document.createElement('dd'); dt.textContent = a; dd.textContent = b; return [dt, dd] }))
     const b = $<HTMLButtonElement>('sheet-main'); b.hidden = false; b.textContent = action; b.onclick = press
+    $('sheet-settings').hidden = action !== 'Continue'; $('sheet-restart').hidden = action !== 'Continue' || !!online
     $('sheet').hidden = false; b.focus()
   }
   for (const b of document.querySelectorAll<HTMLButtonElement>('[data-run]')) b.addEventListener('click', () => go(b.dataset.run as Run))
+  $('sheet-restart').addEventListener('click', () => go(last))
   $('sheet-menu').addEventListener('click', menu)
   game.onPause = paused => { if (paused) sheet(online ? 'The race goes on' : 'Paused', online && !online.spectator ? 'Your car rolls on without you.' : '', [], 'Continue', () => game.pause()); else $('sheet').hidden = true }
-  game.onOver = r => sheet(r.finished ? 'Finished' : 'Out of the race', r.finished ? '' : `${r.cause}. The car could not go on.`, [
+  game.onOver = r => {
+    const before = bestTime(last), record = r.finished && last !== 'free' && keepTime(last, r.time, r.top)
+    sheet(r.finished ? 'Finished' : 'Out of the race', r.finished ? record ? before ? `Your best time, ${(before - r.time).toFixed(1)} s faster than before.` : 'Your first time on this route.' : `Your best time is ${clock(before!)}.` : `${r.cause}. The car could not go on.`, [
     ['Time', clock(r.time)], ['Distance', `${(r.distance / 1000).toFixed(1)} km`], ['Average', `${Math.round(r.distance / Math.max(1, r.time) * 3.6)} km/h`], ['Top speed', `${Math.round(r.top * 3.6)} km/h`], ['Impacts', String(r.hits)],
-  ], 'Drive again', () => go(last))
+  ], 'Drive again', () => go(last)) }
 
   // Online lobby
   const NAME = 'unlimited.name', nameField = $<HTMLInputElement>('my-name'), mainButton = $<HTMLButtonElement>('lobby-main'), say = (t: string) => { $('lobby-text').textContent = t }
   try { nameField.value = localStorage.getItem(NAME) ?? '' } catch { /* storage is optional */ }
-  const me = () => ({ name: nameField.value, paint: settings.paint, automatic: settings.automatic, steering: settings.steering })
-  const showLobby = () => { $('menu').hidden = true; $('lobby').hidden = false; $('lobby-open').hidden = !online; mainButton.hidden = false; mainButton.disabled = false; $('lobby-watch').hidden = !!online || !query.has('room'); if (!online) { mainButton.textContent = query.has('room') ? 'Join race' : 'Create lobby'; say(''); nameField.focus() } }
+  const me = () => ({ name: nameField.value, paint: settings.paint, automatic: settings.automatic, steering: settings.steering, abs: settings.abs, tc: settings.tc, esc: settings.esc })
+  /** The room asked for, from the address or the field. */
+  const codeField = $<HTMLInputElement>('room-code')
+  const wanted = () => query.get('room') ?? (/room=([\w-]+)/.exec(codeField.value)?.[1] ?? codeField.value.trim())
+  codeField.addEventListener('input', () => { if (!online) showLobby(false) })
+  const showLobby = (focus = true) => { $('menu').hidden = true; $('lobby').hidden = false; $('lobby-open').hidden = !online; mainButton.hidden = false; mainButton.disabled = false; $('lobby-watch').hidden = !!online || !wanted(); $('code-field').hidden = !!online || query.has('room'); if (!online) { mainButton.textContent = wanted() ? 'Join race' : 'Create lobby'; say(''); if (focus) nameField.focus() } }
   const drawLobby = (l: Lobby) => {
     if (!online) return
     $('watchers').textContent = l.watchers.length ? `Watching: ${l.watchers.join(', ')}` : ''
@@ -84,7 +113,7 @@ async function main() {
       dot.style.background = PAINTS[p.paint as keyof typeof PAINTS]; state.textContent = !p.connected ? 'Reconnecting' : p.id === l.host ? 'Host' : p.ready ? 'Ready' : 'Not ready'
       li.append(dot, p.name, state); return li
     }))
-    const url = new URL(location.pathname, location.origin); url.searchParams.set('room', online.room.roomId); $<HTMLInputElement>('invite').value = url.href
+    const url = new URL(location.pathname, location.origin); url.searchParams.set('room', online.room.roomId); $<HTMLInputElement>('invite').value = url.href; $('lobby-code').textContent = `Code: ${online.room.roomId}`
     const run = $<HTMLSelectElement>('lobby-run'), traffic = $<HTMLSelectElement>('lobby-traffic')
     run.value = l.run; traffic.value = String(l.density); run.disabled = traffic.disabled = !hosting
     mainButton.textContent = hosting ? 'Start race' : own?.ready ? 'Not ready' : 'Ready'
@@ -105,7 +134,7 @@ async function main() {
     mainButton.disabled = true; say('Connecting')
     try { localStorage.setItem(NAME, nameField.value) } catch { /* storage is optional */ }
     try {
-      const made = online = await Online.open(game.terrain, game.spec, { ...me(), watch }, query.get('room') ?? undefined)
+      const made = online = await Online.open(game.terrain, game.spec, { ...me(), watch }, wanted() || undefined)
       shown = 'lobby'
       made.onLobby = l => {
         if (online !== made) return
@@ -125,10 +154,10 @@ async function main() {
       if (made.lobby) made.onLobby(made.lobby)
     } catch (error) {
       console.warn(error); online = undefined; mainButton.disabled = false
-      say(query.has('room') ? 'Could not join. The lobby may be closed, full or already racing. A running race can still be watched.' : 'The race server does not answer. Racing alone still works.')
+      say(wanted() ? 'Could not join. The lobby may be closed, full or already racing. A running race can still be watched.' : 'The race server does not answer. Racing alone still works.')
     }
   }
-  $('friends').addEventListener('click', showLobby)
+  $('friends').addEventListener('click', () => showLobby())
   $('lobby-form').addEventListener('submit', e => { e.preventDefault(); if (!online) void connect(); else if (online.spectator) return; else if (online.hosting) online.send('start'); else online.send('me', { ...me(), ready: !online.lobby?.players[online.index]?.ready }) })
   $('lobby-watch').addEventListener('click', () => { if (!online) void connect(true) })
   $('lobby-leave').addEventListener('click', menu)

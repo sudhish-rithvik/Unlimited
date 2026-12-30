@@ -7,9 +7,9 @@
 | 0 to 100 km/h | 4.5 s |
 | 0 to 200 km/h | 11.2 s |
 | Speed after 45 s | 331 km/h |
-| 100 to 0 km/h | 35.8 m |
+| 100 to 0 km/h, from full throttle, with anti-lock brakes | 35.8 m |
 
-**Help.** Automatic gears and steering help can be changed in the menu.
+**Help.** Automatic gears, steering help, anti-lock brakes, traction control and stability control can be changed in the settings. Online, the choice counts from the lobby until the end of the race.
 
 **Collisions.** Vehicles are oriented boxes. Guardrails push back and scrape. Damage depends on the change of speed in the impact and on the side that was hit. It affects engine, cooling, gearbox, steering, suspension and wheels. A hard enough hit ends the run.
 

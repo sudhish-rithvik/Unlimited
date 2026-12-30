@@ -27,6 +27,7 @@ Open http://localhost:3000. Set `PORT` and `HOST` to change the address. `npm ru
 | N, 1 to 8 | Choose the driver to watch |
 | T | Automatic cameras while watching |
 | Drag the mouse | Look around |
+| H | Hide the display |
 | P or Esc | Pause |
 | M | Sound on or off |
 

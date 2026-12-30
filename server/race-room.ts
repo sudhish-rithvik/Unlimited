@@ -4,6 +4,7 @@ import { clamp } from '../src/shared/math.ts'
 import { Road, type RouteData } from '../src/shared/road.ts'
 import { packCar, packOther, packState, SEATS, Session, type Player } from '../src/shared/session.ts'
 import { Terrain } from '../src/shared/terrain.ts'
+import { times } from './times.ts'
 import { TICK } from '../src/shared/vehicle.ts'
 
 let map: Promise<Terrain> | undefined
@@ -35,6 +36,8 @@ export class RaceRoom extends Room {
     const { session } = this
     const player = (client: Client) => session.players.find(p => p.id === client.sessionId)
 
+    // Echoed at once, so that a browser can measure its connection.
+    this.onMessage('ping', (client, at: unknown) => { if (typeof at === 'number') client.send('pong', at) })
     this.onMessage('hello', () => this.tell())
     this.onMessage('me', (client, data: unknown) => {
       const p = player(client), d = object(data)
@@ -78,7 +81,7 @@ export class RaceRoom extends Room {
         session.step()
         if (session.phase !== 'lobby' && session.tick % 3 === 0) this.snapshot(session.tick % 6 === 0)
       }
-      if (session.phase !== phase) { phase = session.phase; if (phase === 'results') this.snapshot(true); this.tell() }
+      if (session.phase !== phase) { phase = session.phase; if (phase === 'results') { this.snapshot(true); for (const p of session.players) if (p.finish) times.add(session.run, { name: p.name, time: p.finish, top: p.top, density: session.density }) } this.tell() }
     }, 1000 / 60)
   }
 
@@ -86,6 +89,7 @@ export class RaceRoom extends Room {
     if ('name' in d) p.name = cleanName(d.name)
     if (typeof d.paint === 'string' && COLOURS.includes(d.paint)) p.paint = d.paint
     if (typeof d.automatic === 'boolean') p.assists.automatic = d.automatic
+    for (const k of ['abs', 'tc', 'esc'] as const) if (typeof d[k] === 'boolean') p.assists[k] = d[k]
     if ('steering' in d) p.assists.steering = number(d.steering, 0, 1)
   }
 

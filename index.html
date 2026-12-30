@@ -14,7 +14,7 @@
   <div id="loading" class="screen loading"><strong>Unlimited</strong><div class="bar"><i id="load-bar"></i></div><p id="load-text" role="status">Loading the map</p></div>
 
   <main id="menu" class="screen menu" hidden>
-    <header><h1>Unlimited</h1><p id="gpu"></p></header>
+    <header><h1>Unlimited</h1></header>
     <section class="route">
       <canvas id="route-map" width="640" height="150" aria-label="Map of the route from München to Nürnberg"></canvas>
       <div class="route-text"><h2><span class="shield">9</span> München to Nürnberg</h2><p id="route-facts"></p></div>
@@ -25,26 +25,53 @@
       <button class="go" data-run="free"><b>Free drive</b><span>No clock, no finish</span></button>
       <button class="go wide" id="friends"><b>Race with friends</b><span>Up to eight players, by invite link</span></button>
     </section>
-    <section class="settings">
-      <label>Paint<select id="set-paint"></select></label>
-      <label>Light<select id="set-sky"><option value="day">Midday</option><option value="evening">Evening</option><option value="sunset">Sunset</option><option value="overcast">Overcast</option></select></label>
-      <label>Traffic<select id="set-traffic"><option value="0.5">Light</option><option value="1">Normal</option><option value="1.5">Heavy</option></select></label>
-      <label>Graphics<select id="set-quality"><option value="low">Low</option><option value="medium">Medium</option><option value="high">High</option><option value="ultra">Ultra</option></select></label>
-      <label>Steering help<select id="set-steer"><option value="1">Full</option><option value="0.5">Some</option><option value="0">None</option></select></label>
-      <label>Gears<select id="set-gears"><option value="auto">Automatic</option><option value="manual">Manual (Q, E)</option></select></label>
-      <label>Volume<input id="set-volume" type="range" min="0" max="1" step="0.05"></label>
-    </section>
-    <footer><p><kbd>W</kbd><kbd>S</kbd> throttle, brake <kbd>A</kbd><kbd>D</kbd> steer <kbd>Space</kbd> handbrake <kbd>C</kbd> camera <kbd>B</kbd> look back <kbd>R</kbd> back on road <kbd>P</kbd> pause. Gamepads work too.</p>
-      <p>Watching others: <kbd>N</kbd> or <kbd>1</kbd> to <kbd>8</kbd> choose the driver, <kbd>C</kbd> camera, <kbd>T</kbd> automatic cameras, drag the mouse to look around.</p>
+    <nav class="more"><button class="plain" data-open="garage">Garage</button><button class="plain" data-open="settings">Settings</button><button class="plain" data-open="times">Best times</button></nav>
+    <footer><p><kbd id="help-keys">W A S D</kbd> or arrow keys drive. Gamepads work too.</p>
       <p><a href="/prototype.html">Earlier version</a> <span id="credits"></span></p></footer>
   </main>
+
+  <section id="garage" class="screen panel" aria-labelledby="car-name" hidden><div>
+    <h2 id="car-name"></h2><p id="car-kind"></p>
+    <dl id="car-data"></dl>
+    <h3>Paint</h3><div id="paints" class="paints"></div>
+    <div class="row"><button data-close>Done</button></div>
+  </div></section>
+
+  <section id="settings" class="screen panel" aria-labelledby="settings-title" hidden><div>
+    <h2 id="settings-title">Settings</h2><p id="settings-note"></p>
+    <h3>Driving</h3><div class="settings">
+      <label>Steering help<select id="set-steer"><option value="1">Full</option><option value="0.5">Some</option><option value="0">None</option></select></label>
+      <label>Gears<select id="set-gears"><option value="true">Automatic</option><option value="false">Manual</option></select></label>
+      <label>Traffic when alone<select id="set-traffic"><option value="0.5">Light</option><option value="1">Normal</option><option value="1.5">Heavy</option></select></label>
+      <label>Anti-lock brakes<select id="set-abs"><option value="true">On</option><option value="false">Off</option></select></label>
+      <label>Traction control<select id="set-tc"><option value="true">On</option><option value="false">Off</option></select></label>
+      <label>Stability control<select id="set-esc"><option value="true">On</option><option value="false">Off</option></select></label>
+    </div>
+    <h3>Graphics and sound</h3><div class="settings">
+      <label>Quality<select id="set-quality"><option value="low">Low</option><option value="medium">Medium</option><option value="high">High</option><option value="ultra">Ultra</option></select></label>
+      <label>Light<select id="set-sky"><option value="day">Midday</option><option value="evening">Evening</option><option value="sunset">Sunset</option><option value="overcast">Overcast</option></select></label>
+      <label>Volume<input id="set-volume" type="range" min="0" max="1" step="0.05"></label>
+    </div><p id="gpu"></p>
+    <h3>Keys</h3><div id="keys" class="settings"></div>
+    <div class="row"><button data-close>Done</button><button id="keys-reset" class="plain">Reset keys</button></div>
+  </div></section>
+
+  <section id="times" class="screen panel" aria-labelledby="times-title" hidden><div>
+    <h2 id="times-title">Best times</h2>
+    <div class="tabs"><button data-times="sprint">Sprint</button><button data-times="full">Full route</button></div>
+    <h3>Yours, driving alone</h3><table><tbody id="times-own"></tbody></table>
+    <h3>Online races on this server</h3><table><tbody id="times-all"></tbody></table>
+    <div class="row"><button data-close>Done</button></div>
+  </div></section>
 
   <div id="lobby" class="screen sheet" hidden><form id="lobby-form">
     <h2>Race with friends</h2>
     <label class="field">Your name<input id="my-name" maxlength="18" autocomplete="nickname"></label>
+    <label class="field" id="code-field">Code or invite link, to join a friend<input id="room-code" autocomplete="off" spellcheck="false"></label>
     <div id="lobby-open" hidden>
       <ul id="seats"></ul>
       <p id="watchers"></p>
+      <p id="lobby-code"></p>
       <div class="invite"><input id="invite" readonly aria-label="Invite link"><button type="button" id="copy" class="plain">Copy invite</button></div>
       <div class="pair"><label class="field">Route<select id="lobby-run"><option value="sprint">Sprint, 8 km</option><option value="full">Full route, 33.3 km</option></select></label>
       <label class="field">Traffic<select id="lobby-traffic"><option value="0.5">Light</option><option value="1">Normal</option><option value="1.5">Heavy</option></select></label></div>
@@ -56,7 +83,9 @@
   <div id="tags" aria-hidden="true"></div>
   <div id="hud" hidden>
     <ol id="standings" hidden></ol>
-    <div class="top"><div class="clock"><b id="time">0:00.0</b><span id="remaining"></span></div><div class="track"><i id="progress"></i></div><div class="next" id="next"></div></div>
+    <canvas id="map" width="300" height="300" aria-hidden="true"></canvas>
+    <div id="link" data-bars="0"><i></i><i></i><i></i><i></i><span id="link-text"></span></div>
+    <div class="top"><div class="clock"><em id="place"></em><b id="time">0:00.0</b><span id="remaining"></span></div><div class="track"><i id="progress"></i></div><div class="next" id="next"></div></div>
     <div id="notice" class="notice" role="status"></div>
     <div id="count" class="count" aria-live="assertive"></div>
     <div class="limit" id="limit"></div>
@@ -64,7 +93,7 @@
     <div class="dial"><canvas id="dial" width="440" height="440"></canvas></div>
   </div>
 
-  <div id="sheet" class="screen sheet" hidden><div><h2 id="sheet-title"></h2><p id="sheet-text"></p><dl id="sheet-list"></dl><div class="row"><button id="sheet-main"></button><button id="sheet-menu" class="plain">Main menu</button></div></div></div>
+  <div id="sheet" class="screen sheet" hidden><div><h2 id="sheet-title"></h2><p id="sheet-text"></p><dl id="sheet-list"></dl><div class="row"><button id="sheet-main"></button><button id="sheet-restart" class="plain">Restart</button><button id="sheet-settings" class="plain" data-open="settings">Settings</button><button id="sheet-menu" class="plain">Main menu</button></div></div></div>
   <script type="module" src="/src/main.ts"></script>
 </body>
 </html>

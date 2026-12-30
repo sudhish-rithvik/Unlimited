@@ -11,7 +11,7 @@ import { Effects } from './effects.ts'
 import { Ground, weather } from './ground.ts'
 import { HeroCar, PAINTS, poseOf, type Pose } from './heroCar.ts'
 import { Hud } from './hud.ts'
-import { Input } from './input.ts'
+import { Input, type Bindable } from './input.ts'
 import type { Lobby, Online } from './online.ts'
 import { Rivals } from './rivals.ts'
 import { RoadMesh } from './roadmesh.ts'
@@ -21,7 +21,7 @@ import { TerrainMesh } from './terrainmesh.ts'
 import { TrafficView } from './trafficView.ts'
 import { Trees } from './trees.ts'
 
-export type Settings = { paint: keyof typeof PAINTS; sky: SkyName; traffic: number; quality: Quality; steering: number; automatic: boolean; volume: number }
+export type Settings = { paint: keyof typeof PAINTS; sky: SkyName; traffic: number; quality: Quality; steering: number; automatic: boolean; abs: boolean; tc: boolean; esc: boolean; volume: number; keys: Record<Bindable, string> }
 export type Run = 'sprint' | 'full' | 'free'
 export type Result = { finished: boolean; time: number; distance: number; top: number; hits: number; cause: string }
 const RUNS: Record<Run, [number, number]> = { ...ROUTES, free: ROUTES.full }
@@ -101,6 +101,7 @@ export class Game {
       if (a === 'pause') this.pause()
       if (this.phase !== 'driving' && this.phase !== 'countdown') return
       if (a === 'camera') { this.directing = false; this.input.drag.x = this.input.drag.y = 0; this.rig.next(); this.hud.notice(VIEW_NAMES[this.rig.view]) }
+      if (a === 'hud') this.hud.toggle()
       if (a === 'mute') { this.audio.muted = !this.audio.muted; this.hud.notice(this.audio.muted ? 'Sound off' : 'Sound on') }
       if (a === 'reset') this.recover()
       if (a === 'next') { this.directing = false; this.watchNext() }
@@ -114,7 +115,9 @@ export class Game {
   }
 
   apply(s: Settings) {
-    this.assists.steering = s.steering; this.assists.automatic = s.automatic
+    // In an online race the server uses the help chosen in the lobby until the race is over.
+    if (!this.online || this.phase === 'menu') Object.assign(this.assists, { steering: s.steering, automatic: s.automatic, abs: s.abs, tc: s.tc, esc: s.esc })
+    this.input.bind(s.keys)
     this.audio.volume = s.volume
     this.parts.hero.setPaint(PAINTS[s.paint])
     this.traffic.density = this.stage.spec.traffic * s.traffic
@@ -376,7 +379,7 @@ export class Game {
     const n = this.busy ? 6 : 1
     const a = parts.roadMesh.update(at, n), b = parts.tiles.update(eye.x, eye.z, n * 2), c = parts.side.update(at, n), d = parts.trees.update(eye.x, eye.z, this.rig.heading, n * 2)
     this.busy = a || b || c || d
-    if (this.phase !== 'menu') this.hud.update(this.spec, this.road, { speed: p.speed, rpm: p.rpm, gear: p.gear, s: at, damage: seen?.damage ?? this.v.damage, out: seen?.out ?? this.v.eliminated }, this.clock, this.started, this.to, this.run !== 'free')
+    if (this.phase !== 'menu') this.hud.update(this.spec, this.road, { speed: p.speed, rpm: p.rpm, gear: p.gear, s: at, damage: seen?.damage ?? this.v.damage, out: seen?.out ?? this.v.eliminated }, this.clock, this.started, this.to, this.run !== 'free', this.online ? [...this.online.others.values()].filter(o => !o.left && o.index !== this.watching) : [])
     if (this.online && this.phase !== 'menu') this.rank(this.online)
     this.sound(p, inside, live)
     stage.scene.render()
@@ -393,6 +396,7 @@ export class Game {
       return { i, name: p.name, me, s, out, done, left: p.left || o?.left }
     }).sort((a, b) => a.done || b.done ? (a.done ? this.finishers.indexOf(a.i) : 99) - (b.done ? this.finishers.indexOf(b.i) : 99) : b.s - a.s)
     this.order = rows.map(r => r.i)
+    this.hud.online(rows.findIndex(r => r.me) + 1, rows.length, online.ping)
     this.hud.standings(rows.map(r => ({ index: r.i, name: r.name, me: r.me, seen: r.i === this.watching, note: r.done ? 'Finished' : r.left ? 'Left' : r.out ? 'Out' : r === rows[0] ? '' : `+${Math.round(Math.max(0, Math.min(rows[0].s, this.to) - r.s))} m` })), this.spectating)
   }
   private finishers: number[] = []
