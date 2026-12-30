@@ -5,7 +5,6 @@ import type { PBRMaterial } from '@babylonjs/core/Materials/PBR/pbrMaterial'
 import { CreateGround } from '@babylonjs/core/Meshes/Builders/groundBuilder'
 import { Road, type Frame } from '../shared/road.ts'
 import { CURTAIN, KINDS, PAINT, type Kind, type Traffic, type TrafficCar } from '../shared/traffic.ts'
-import { weather } from './ground.ts'
 import { NOISE, Surface, type SurfaceCode } from './shader.ts'
 import type { Stage } from './stage.ts'
 
@@ -156,7 +155,7 @@ export class TrafficView {
 
   /** `lead` is how far, in seconds, to draw ahead of the last simulation step. */
   update(traffic: Traffic, eye: { x: number; z: number }, extra: { x: number; y: number; z: number; yaw: number; length: number; width: number }[], lead: number, time: number, dt: number) {
-    const ax = Math.round(eye.x / 64) * 64, az = Math.round(eye.z / 64) * 64, night = this.stage.sky === 'night' || this.stage.sky === 'sunset' || weather.kind !== 'clear'
+    const ax = Math.round(eye.x / 64) * 64, az = Math.round(eye.z / 64) * 64, night = this.stage.dark
     for (const b of this.batches.values()) { b.count = 0; b.mesh.position.set(ax, 0, az) }
     const contact = this.batches.get('contact')!
     const ground = (x: number, y: number, z: number, yaw: number, length: number, width: number, nx: number, nz: number) => {

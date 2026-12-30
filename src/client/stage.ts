@@ -105,9 +105,11 @@ void main() {
 const AIR: SurfaceCode = {
   uniforms: { u_air: 'vec4', u_beam: 'vec4', u_aim: 'vec4' },
   textures: ['t_horizon'],
+  flags: ['LAMPS'],
   final: `
 // Low beam of the car that is shown: bright close to the dark-light edge, wide near the car, little above the edge.
-if (u_beam.w > 0.01) {
+
+#ifdef LAMPS
 vec3 air_lit = WORLD - u_beam.xyz;
 float air_ld = max(length(air_lit), 0.01);
 vec3 air_lv = air_lit / air_ld;
@@ -119,7 +121,7 @@ float air_low2 = smoothstep(0.012, -0.012, air_up - max(air_side, 0.0) * 0.05);
 float air_beam = smoothstep(0.02, 0.3, air_fwd) * (exp(-air_side * air_side * air_wide) * (0.05 + 0.95 * air_low2)) / (1.0 + air_ld * air_ld / 2200.0);
 float air_face = 0.3 + 0.7 * max(dot(normalW, -air_lv), 0.0);
 finalColor = vec4(finalColor.rgb + surfaceAlbedo * vec3(1.0, 0.93, 0.82) * (air_beam * air_face * u_beam.w), finalColor.a);
-}
+#endif
 vec3 air_ray = WORLD - EYE;
 float air_far = length(air_ray);
 vec3 air_dir = air_ray / max(air_far, 0.001);
@@ -151,6 +153,9 @@ export class Stage {
   /** Called after the light has changed. */
   readonly relit: (() => void)[] = []
   private turnLight = 0
+  /** Everyone drives with lights on. */
+  dark = false
+  private readonly airs = new Set<Surface>()
   private readonly sunDir = new Vector3(0, 1, 0)
   readonly gpu: string
   drawing = false
@@ -250,6 +255,8 @@ export class Stage {
     this.buildSky(base + '.jpg', spec, turn, haze, mist)
     this.buildSun(spec)
     this.buildPost(spec)
+    this.dark = name === 'night' || name === 'sunset' || weather !== 'clear'
+    for (const air of this.airs) air.setFlag('LAMPS', this.dark)
     for (const f of this.relit) f()
   }
 
@@ -328,11 +335,12 @@ export class Stage {
   /** Gives a material distance haze and the shared environment. */
   addAir(material: Material) {
     if (!(material instanceof PBRMaterial) || material.pluginManager?.getPlugin('air')) return
-    new Surface(material, 'air', AIR, { t_horizon: this.horizon }, ub => {
+    const air = new Surface(material, 'air', AIR, { t_horizon: this.horizon }, ub => {
       ub.updateFloat4('u_air', this.air.density, 30, this.air.turn, this.air.gain)
       const b = this.beam
       ub.updateFloat4('u_beam', b[0], b[1], b[2], b[3]); ub.updateFloat4('u_aim', b[4], b[5], b[6], b[7])
     })
+    air.setFlag('LAMPS', this.dark); this.airs.add(air); material.onDisposeObservable.add(() => { this.airs.delete(air) })
   }
 
   material(name: string) {

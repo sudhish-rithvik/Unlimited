@@ -395,7 +395,7 @@ export class Game {
     this.eye = { x: eye.x, z: eye.z }
     // The road takes a few seconds to get wet or dry; the grip follows the forecast at once.
     weather.wet += clamp(WEATHER[this.conditions.weather].wet - weather.wet, -dt * 0.12, dt * 0.25)
-    const lit = this.conditions.sky === 'night' || this.conditions.sky === 'sunset' || this.conditions.weather !== 'clear'
+    const lit = stage.dark
     parts.hero.lit = lit; this.rivals.light(lit)
     stage.lamps(p.x + Math.sin(p.yaw) * 1.9, p.y - this.spec.cg + 0.66, p.z + Math.cos(p.yaw) * 1.9, p.yaw, p.pitch, this.conditions.sky === 'night' ? 26 : lit ? 1.5 : 0)
     if (weather.wet > 0.4 || this.conditions.weather === 'rain') {

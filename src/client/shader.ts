@@ -20,6 +20,8 @@ export type SurfaceCode = {
   varyings?: Record<string, Type>
   globals?: Record<string, Type>
   textures?: string[]
+  /** Names that `#ifdef` can test, see `setFlag`. */
+  flags?: string[]
   /** Keep the material's own metal and roughness, and mix in `g_metal` and `g_rough` by `g_worn`. */
   keep?: boolean
   functions?: string
@@ -63,9 +65,10 @@ export class Surface extends MaterialPluginBase {
   private readonly bind: (ub: UniformBuffer) => void
   private readonly textures: Record<string, BaseTexture>
   private readonly key: string
+  private flags: Record<string, boolean> = {}
 
   constructor(material: Material, name: string, code: SurfaceCode, textures: Record<string, BaseTexture> = {}, bind: (ub: UniformBuffer) => void = () => {}) {
-    super(material, name, 200, { [`S_${name}`]: false }, false)
+    super(material, name, 200, { [`S_${name}`]: false, ...Object.fromEntries((code.flags ?? []).map(f => [f, false])) }, false)
     this.code = code; this.textures = textures; this.bind = bind; this.key = `S_${name}`
     this._pluginManager._addPlugin(this)
     this._enable(true)
@@ -73,7 +76,9 @@ export class Surface extends MaterialPluginBase {
 
   override isCompatible() { return true }
   override getClassName() { return this.key }
-  override prepareDefines(defines: MaterialDefines) { (defines as unknown as Record<string, boolean>)[this.key] = true }
+  override prepareDefines(defines: MaterialDefines) { (defines as unknown as Record<string, boolean>)[this.key] = true; Object.assign(defines, this.flags) }
+  /** Switches a part of the code inside `#ifdef` on or off. The shader is compiled again. */
+  setFlag(name: string, on: boolean) { if (!!this.flags[name] !== on) { this.flags[name] = on; this.markAllDefinesAsDirty() } }
   override isReadyForSubMesh() { return Object.values(this.textures).every(t => t.isReady()) }
   override getSamplers(samplers: string[]) { samplers.push(...this.code.textures ?? []) }
   override getAttributes(attributes: string[]) { attributes.push(...Object.keys(this.code.attributes ?? {})) }

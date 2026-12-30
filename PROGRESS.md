@@ -35,6 +35,7 @@ Phases 13 to 15: more routes, more cars and game modes, optimisation and release
 - Headlights light surfaces but cast no shadows, and wet roads do not mirror lamps. Rain leaves no drops on the windscreen.
 - Best times do not say which weather they were driven in.
 - No tunnel echo, because the route has no tunnel yet, and no birds or wind in trees.
+- After hours of work the computer ran every version much slower, and High fell below 60 FPS. The new version is also about 8 % slower than the one before weather was added. See the performance report.
 - Uncapped, High shows occasional frames of 30 to 60 ms. None were late in the runs at 60 Hz.
 
 ## Benchmarks

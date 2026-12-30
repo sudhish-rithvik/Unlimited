@@ -1,6 +1,6 @@
 /**
  * Measures the frame rate at 1920x1080 while the autopilot drives.
- * Usage: node scripts/bench.mjs [url] [preset...]   (preset:webgl uses WebGL2; VSYNC=1 keeps vertical sync and counts late frames)
+ * Usage: node scripts/bench.mjs [url] [preset...]   (preset:webgl uses WebGL2; VSYNC=1 keeps vertical sync and counts late frames; SKY and WEATHER choose the conditions)
  */
 import { chromium } from '@playwright/test'
 const [url = 'http://localhost:3000/', ...presets] = process.argv.slice(2)
@@ -8,7 +8,7 @@ const browser = await chromium.launch({ channel: 'chrome', headless: true, args:
 for (const preset of presets.length ? presets : ['low', 'medium', 'high', 'ultra']) {
   const [q, gl] = preset.split(':')
   const page = await browser.newPage({ viewport: { width: 1920, height: 1080 } })
-  await page.goto(`${url}?q=${q}&sky=evening&run=free${gl ? '&webgl' : ''}`)
+  await page.goto(`${url}?q=${q}&sky=${process.env.SKY ?? "evening"}&weather=${process.env.WEATHER ?? "clear"}&run=free${gl ? '&webgl' : ''}`)
   await page.waitForFunction(() => window.__game && document.getElementById('loading').hidden, undefined, { timeout: 60000 })
   const r = await page.evaluate(async () => {
     const g = window.__game; g.autopilot = true; g.fixedScale = true; g.place(8000, 1, 60)
