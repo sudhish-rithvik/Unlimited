@@ -17,5 +17,6 @@ uv run pipeline/map/build.py a9
 | a3 | 37.58 km | 168.3 km | 655 m | 3.2 MB |
 | a13 | 34.37 km | 152.6 km | 657 m | 2.6 MB |
 | a1 | 23.62 km | 104.4 km | 638 m | 2.0 MB |
+| fm | 85.97 km | 385.3 km | 627 m | 6.5 MB |
 
-The scripts in `pipeline/assets` build models and textures with Blender. They read source files from `pipeline/cache/assets`, which must be downloaded by hand from the pages in [ASSET_LICENSES.md](ASSET_LICENSES.md); there is no download script yet.
+The scripts in `pipeline/assets` build models and textures with Blender. They read source files from `pipeline/cache/assets`, which must be downloaded by hand from the pages in [ASSET_LICENSES.md](ASSET_LICENSES.md); there is no download script yet. The five own cars need no source files: `blender -b --factory-startup -P pipeline/assets/cars.py` builds them from the shapes in `car_shapes.py`.

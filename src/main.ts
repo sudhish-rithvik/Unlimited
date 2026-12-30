@@ -4,19 +4,21 @@ import { Game, type Run, type Settings } from './client/game.ts'
 import { Online, type Lobby } from './client/online.ts'
 import { DEFAULT_KEYS } from './client/input.ts'
 import { garage, keepResult, keySettings, result, showTimes } from './client/panels.ts'
+import { carOf } from './shared/vehicle.ts'
 import { routeOf, ROUTES } from './shared/routes.ts'
 import { endpoint } from './client/online.ts'
 import { $, clock, drawRoute } from './client/hud.ts'
 
 const query = new URLSearchParams(location.search)
 const STORE = 'unlimited.settings'
-const defaults: Settings = { paint: 'carmine', sky: 'evening', traffic: 1, quality: 'high', steering: 1, automatic: true, abs: true, tc: true, esc: true, volume: 0.7, keys: DEFAULT_KEYS, weather: 'clear', route: 'a9' }
+const defaults: Settings = { car: 'concept', paint: 'carmine', sky: 'evening', traffic: 1, quality: 'high', steering: 1, automatic: true, abs: true, tc: true, esc: true, volume: 0.7, keys: DEFAULT_KEYS, weather: 'clear', route: 'a9' }
 let saved: Partial<Settings> = {}
 try { saved = JSON.parse(localStorage.getItem(STORE) ?? '{}') as Partial<Settings> } catch { /* first visit or blocked storage */ }
 const settings: Settings = { ...defaults, ...saved, keys: { ...DEFAULT_KEYS, ...saved.keys } }
 if (query.has('q')) settings.quality = query.get('q') as Settings['quality']
 if (query.has('sky')) settings.sky = query.get('sky') as Settings['sky']
 if (query.has('weather')) settings.weather = query.get('weather') as Settings['weather']
+if (query.has('car')) settings.car = query.get('car')!
 if (routeOf(query.get('route'))) settings.route = query.get('route')!
 const store = () => { try { localStorage.setItem(STORE, JSON.stringify(settings)) } catch { /* storage is optional */ } }
 
@@ -39,7 +41,7 @@ async function main() {
   const { road } = game
   $('gpu').textContent = `Drawn with ${game.stage.gpu}.`
   $('route-facts').textContent = `${(road.length / 1000).toFixed(1)} km, compressed from ${road.data.realKm} km of the real motorway`
-  $('credits').textContent = `${road.data.attribution} · Car: "Car Concept" by Eric Chadwick, © 2024 Darmstadt Graphics Group (CC BY 4.0), modified`
+  $('credits').textContent = `${road.data.attribution} · Isar 710 and all wheels: "Car Concept" by Eric Chadwick, © 2024 Darmstadt Graphics Group (CC BY 4.0), modified`
   const pick = $<HTMLSelectElement>('set-route')
   pick.replaceChildren(...ROUTES.map(r => new Option(`${r.from} to ${r.to}`, r.key, false, r === route)))
   pick.addEventListener('change', () => { settings.route = pick.value; store(); query.delete('route'); query.delete('room'); location.search = query.toString() })
@@ -52,7 +54,7 @@ async function main() {
     const el = $<HTMLSelectElement>(id); el.value = value
     el.addEventListener('change', () => { const reload = change(el.value); store(); if (reload) { query.delete('q'); location.search = query.toString() } else game.apply(settings) })
   }
-  garage(game.spec, settings, () => { store(); game.apply(settings) })
+  garage(settings, () => { store(); game.apply(settings) })
   keySettings(game.input, settings, store)
   select('set-sky', settings.sky, v => { settings.sky = v as Settings['sky']; return false })
   select('set-weather', settings.weather, v => { settings.weather = v as Settings['weather']; return false })
@@ -91,6 +93,7 @@ async function main() {
   window.addEventListener('keydown', e => { if (e.code === 'Escape' && document.querySelector('.panel:not([hidden])') && !document.querySelector('.key.wait')) { e.stopImmediatePropagation(); open('') } }, true)
 
   const go = (run: Run) => {
+    if (game.loading) { void game.loading.then(() => go(run)); return }
     last = run
     void game.audio.start().catch(error => console.warn('Sound is unavailable.', error))
     $('menu').hidden = true; $('sheet').hidden = true; $('hud').hidden = false
@@ -110,7 +113,7 @@ async function main() {
   game.onPause = paused => { if (paused) sheet(online ? 'The race goes on' : 'Paused', online && !online.spectator ? 'Your car rolls on without you.' : '', [], 'Continue', () => game.pause()); else $('sheet').hidden = true }
   game.onOver = r => {
     // Points and distance count after a crash too; a time needs the finish.
-    const points = last === 'weave' || last === 'life', kept = last !== 'free' && (points || r.finished) ? keepResult(route.key, last, r) : undefined
+    const points = last === 'weave' || last === 'life', kept = last !== 'free' && (points || r.finished) ? keepResult(route.key, last, { ...r, car: game.spec.id }) : undefined
     const title = last === 'weave' && r.finished ? 'Time is up' : r.finished ? 'Finished' : last === 'life' ? 'Run over' : 'Out of the race'
     const text = !kept ? `${r.cause}. The car could not go on.` : !kept.before ? 'Your first result on this route.' : kept.best ? points ? `Your best result. Before: ${result(last, kept.before)}.` : `Your best time, ${(kept.before.time - r.time).toFixed(1)} s faster than before.` : `Your best is ${result(last, kept.before)}.`
     const extra: [string, string][] = last === 'weave' ? [['Points', r.score.toLocaleString('de-DE')], ['Close passes', String(r.passes)], ['Longest chain', `×${r.chain}`]] : []
@@ -121,7 +124,7 @@ async function main() {
   // Online lobby
   const NAME = 'unlimited.name', nameField = $<HTMLInputElement>('my-name'), mainButton = $<HTMLButtonElement>('lobby-main'), say = (t: string) => { $('lobby-text').textContent = t }
   try { nameField.value = localStorage.getItem(NAME) ?? '' } catch { /* storage is optional */ }
-  const me = () => ({ name: nameField.value, paint: settings.paint, automatic: settings.automatic, steering: settings.steering, abs: settings.abs, tc: settings.tc, esc: settings.esc })
+  const me = () => ({ name: nameField.value, paint: settings.paint, car: game.spec.id, automatic: settings.automatic, steering: settings.steering, abs: settings.abs, tc: settings.tc, esc: settings.esc })
   /** The room asked for, from the address or the field. */
   const codeField = $<HTMLInputElement>('room-code')
   const wanted = () => query.get('room') ?? (/room=([\w-]+)/.exec(codeField.value)?.[1] ?? codeField.value.trim())
@@ -135,7 +138,7 @@ async function main() {
     $('seats').replaceChildren(...l.players.map(p => {
       const li = document.createElement('li'), dot = document.createElement('i'), state = document.createElement('span')
       dot.style.background = PAINTS[p.paint as keyof typeof PAINTS]; state.textContent = !p.connected ? 'Reconnecting' : p.id === l.host ? 'Host' : p.ready ? 'Ready' : 'Not ready'
-      li.append(dot, p.name, state); return li
+      const car = document.createElement('small'); car.textContent = carOf(p.car).name; li.append(dot, p.name, car, state); return li
     }))
     const url = new URL(location.pathname, location.origin); url.searchParams.set('room', online.room.roomId); $<HTMLInputElement>('invite').value = url.href; $('lobby-code').textContent = `Code: ${online.room.roomId}`
     const run = $<HTMLSelectElement>('lobby-run'), traffic = $<HTMLSelectElement>('lobby-traffic')
@@ -157,6 +160,7 @@ async function main() {
   let shown: Lobby['phase'] = 'lobby'
   const connect = async (watch = false) => {
     mainButton.disabled = true; say('Connecting')
+    await game.loading
     try { localStorage.setItem(NAME, nameField.value) } catch { /* storage is optional */ }
     const code = wanted(), theirs = code && !query.has('room') ? await routeOfRoom(code) : undefined
     // A lobby on another route: load its map, then join by itself.

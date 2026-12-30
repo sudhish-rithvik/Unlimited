@@ -9,8 +9,14 @@ export type View = typeof VIEWS[number]
 export const VIEW_NAMES: Record<View, string> = { chase: 'Chase', close: 'Close chase', hood: 'Hood', bumper: 'Bumper', cockpit: 'Cockpit', passenger: 'Passenger', cinematic: 'Roadside', aerial: 'Helicopter' }
 
 /** Mounted views, in metres from the ground point below the car's middle: right, up, forward, and downward tilt. */
-const MOUNT: Partial<Record<View, [number, number, number, number]>> = {
-  hood: [0, 0.99, 1.75, 0.03], bumper: [0, 0.52, 2.02, 0], cockpit: [0, 0.955, 0.27, 0.035], passenger: [0.5, 0.92, 0.1, 0.02],
+type Mounts = Partial<Record<View, [number, number, number, number]>>
+const seats = (up: number, forward: number, hood: [number, number], nose: number): Mounts => ({
+  hood: [0, hood[0], hood[1], 0.03], bumper: [0, 0.5, nose, 0], cockpit: [-0.36, up, forward, 0.05], passenger: [0.36, up - 0.02, forward - 0.04, 0.05],
+})
+const MOUNTS: Record<string, Mounts> = {
+  concept: { hood: [0, 0.99, 1.75, 0.03], bumper: [0, 0.52, 2.02, 0], cockpit: [0, 0.955, 0.27, 0.035], passenger: [0.5, 0.92, 0.1, 0.02] },
+  lahn: seats(1.19, -0.17, [1.03, 1.09], 2.45), werra: seats(1.21, -0.14, [1.04, 1.12], 2.48), havel: seats(1.12, -0.43, [1.01, 0.83], 2.49),
+  spree: seats(1.03, -0.18, [0.95, 1], 2.16), kaede: seats(1.14, -0.2, [1.03, 0.99], 2.37),
 }
 
 export class CameraRig {
@@ -53,8 +59,8 @@ export class CameraRig {
   kick(amount: number) { this.bump = Math.min(1.5, this.bump + amount) }
 
   /** Places the camera and returns its map position. Orientation and position are relative to `origin`. */
-  update(p: Pose, cg: number, origin: { x: number; z: number }, dt: number, time: number) {
-    const speed = Math.abs(p.speed), fast = smoothstep(15, 85, speed)
+  update(p: Pose, spec: { id: string; cg: number }, origin: { x: number; z: number }, dt: number, time: number) {
+    const { cg } = spec, speed = Math.abs(p.speed), fast = smoothstep(15, 85, speed)
     this.surge = lerp(this.surge, clamp((p.speed - this.lastSpeed) / Math.max(dt, 0.004), -14, 9), 1 - Math.exp(-dt * 5)); this.lastSpeed = p.speed
     this.bump *= Math.exp(-dt * 5)
     const tremble = this.shake * (0.0009 * fast + this.bump * 0.02)
@@ -62,7 +68,7 @@ export class CameraRig {
     const sin = Math.sin(p.yaw), cos = Math.cos(p.yaw), ground = p.y - cg
     const at = (right: number, up: number, forward: number) => new Vector3(p.x + cos * right + sin * forward, ground + up, p.z - sin * right + cos * forward)
     let position: Vector3, yaw: number, pitch: number, roll = 0, fov = this.baseFov
-    const mount = MOUNT[this.view]
+    const mount = MOUNTS[spec.id]?.[this.view]
     if (mount) {
       const tilt = p.pitch, inside = this.view === 'cockpit' || this.view === 'passenger'
       position = at(mount[0], mount[1] + mount[2] * tilt - mount[0] * p.roll, mount[2])

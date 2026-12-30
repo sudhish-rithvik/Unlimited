@@ -4,7 +4,7 @@ import { Weave, WEAVE } from './weave.ts'
 import { LIFE, span, type Run } from './routes.ts'
 import { WEATHER, type Light, type Weather } from './weather.ts'
 import { KINDS, Traffic, type Kind, type TrafficCar } from './traffic.ts'
-import { applyDamage, CARS, collideBodies, collideRails, createVehicle, defaultAssists, forwardSpeed, idleControls, noDamage, speedOf, stepVehicle, TICK, type Assists, type Body, type CarSpec, type Controls, type Damage, type Impact, type VehicleState } from './vehicle.ts'
+import { applyDamage, CARS, carOf, collideBodies, collideRails, createVehicle, defaultAssists, forwardSpeed, idleControls, noDamage, speedOf, stepVehicle, TICK, type Assists, type Body, type CarSpec, type Controls, type Damage, type Impact, type VehicleState } from './vehicle.ts'
 
 export const SEATS = 8
 export type Phase = 'lobby' | 'countdown' | 'race' | 'results'
@@ -24,7 +24,7 @@ export function stepPlayer(v: VehicleState, spec: CarSpec, controls: Controls, a
 }
 
 export type Player = {
-  id: string; name: string; paint: string; ready: boolean; connected: boolean; left: boolean
+  id: string; name: string; paint: string; spec: CarSpec; ready: boolean; connected: boolean; left: boolean
   v: VehicleState; assists: Assists
   queue: { seq: number; controls: Controls }[]; ack: number; credit: number; waiting: number
   /** Race time at the finish, or 0. */
@@ -49,7 +49,6 @@ export class Session {
   private firstFinish = 0
   readonly terrain: Terrain
   readonly road: Road
-  readonly spec = CARS[0]
 
   constructor(terrain: Terrain) { this.terrain = terrain; this.road = terrain.road; this.traffic = new Traffic(this.road, 1, 13) }
 
@@ -57,12 +56,15 @@ export class Session {
 
   add(id: string, name: string, paint: string) {
     const p: Player = {
-      id, name, paint, ready: false, connected: true, left: false, v: createVehicle(this.spec, this.terrain, this.span[0], this.road.laneCentre(1)), assists: defaultAssists(),
+      id, name, paint, spec: CARS[0], ready: false, connected: true, left: false, v: createVehicle(CARS[0], this.terrain, this.span[0], this.road.laneCentre(1)), assists: defaultAssists(),
       queue: [], ack: 0, credit: 0, waiting: 0, finish: 0, penalty: 0, top: 0, hits: 0, watch: -1, weave: new Weave(),
     }
     this.players.push(p)
     return p
   }
+
+  /** Changes a player's car. Only between races. */
+  choose(p: Player, car: unknown) { p.spec = carOf(car) }
 
   start(seed: number) {
     this.players = this.players.filter(p => !p.left)
@@ -71,7 +73,7 @@ export class Session {
     this.traffic.pace = WEATHER[this.weather].pace
     this.traffic.populate(from, 110)
     this.players.forEach((p, i) => {
-      p.v = createVehicle(this.spec, this.terrain, from + 32 - Math.floor(i / 2) * 9, this.road.laneCentre(Math.max(0, lanes - 1 - i % 2)))
+      p.v = createVehicle(p.spec, this.terrain, from + 32 - Math.floor(i / 2) * 9, this.road.laneCentre(Math.max(0, lanes - 1 - i % 2)))
       Object.assign(p, { queue: [], ack: 0, credit: 0, waiting: 0, finish: 0, penalty: 0, top: 0, hits: 0, watch: -1, ready: false, weave: new Weave() })
     })
     this.phase = 'countdown'; this.time = -3.6; this.firstFinish = 0; this.hits = []
@@ -90,7 +92,7 @@ export class Session {
   recover(p: Player) {
     if (this.phase !== 'race' || p.finish || p.v.eliminated || speedOf(p.v) > 12) return false
     const { damage, heat, s } = p.v, at = Math.max(5, Math.min(this.road.length - 5, s))
-    p.v = createVehicle(this.spec, this.terrain, at, this.road.laneCentre(Math.round(this.road.lanes(at))) - 0.3)
+    p.v = createVehicle(p.spec, this.terrain, at, this.road.laneCentre(Math.round(this.road.lanes(at))) - 0.3)
     p.v.damage = damage; p.v.heat = heat; p.penalty += 5
     return true
   }
@@ -101,10 +103,9 @@ export class Session {
     if (this.phase === 'countdown' && this.time >= 0) { this.phase = 'race'; this.time = 0 }
     const racing = this.phase === 'race', present = this.players.filter(p => !p.left)
     if (racing) for (const p of present) this.drive(p)
-    const spec = this.spec
-    this.traffic.step(TICK, present.map(p => { const f = this.road.frame(p.v.s); return { s: p.v.s, d: p.v.d, v: p.v.vx * f.tx + p.v.vz * f.tz, length: spec.length, width: spec.width } }), present.map(p => p.v.s))
+    this.traffic.step(TICK, present.map(p => { const f = this.road.frame(p.v.s); return { s: p.v.s, d: p.v.d, v: p.v.vx * f.tx + p.v.vz * f.tz, length: p.spec.length, width: p.spec.width } }), present.map(p => p.v.s))
     if (!racing) return
-    const bodies = present.map(p => bodyOf(p.v, spec))
+    const bodies = present.map(p => bodyOf(p.v, p.spec))
     present.forEach((p, i) => this.traffic.collide(bodies[i], p.v.s, impact => this.struck(p, impact)))
     for (let i = 0; i < present.length; i++) for (let j = i + 1; j < present.length; j++) {
       if (Math.abs(present[i].v.s - present[j].v.s) > 12) continue
@@ -120,7 +121,7 @@ export class Session {
       p.top = Math.max(p.top, speedOf(v))
       if (this.run === 'weave' && !p.finish && !v.eliminated) {
         const f = this.road.frame(v.s)
-        p.weave.step({ s: v.s, d: v.d, speed: v.vx * f.tx + v.vz * f.tz, length: spec.length, width: spec.width }, this.traffic, TICK)
+        p.weave.step({ s: v.s, d: v.d, speed: v.vx * f.tx + v.vz * f.tz, length: p.spec.length, width: p.spec.width }, this.traffic, TICK)
         if (this.time >= WEAVE.time) p.finish = this.time
       }
       if (!p.finish && !v.eliminated && v.s >= end) { p.finish = this.time + p.penalty; this.firstFinish ||= this.time }
@@ -156,17 +157,17 @@ export class Session {
   }
 
   private move(p: Player, controls: Controls) {
-    const rail = stepPlayer(p.v, this.spec, controls, p.assists, this.terrain, p.finish > 0, WEATHER[this.weather].wet)
+    const rail = stepPlayer(p.v, p.spec, controls, p.assists, this.terrain, p.finish > 0, WEATHER[this.weather].wet)
     if (rail) this.note(p, rail)
   }
 
   private struck(p: Player, impact: Impact) {
-    if (!p.finish && applyDamage(p.v.damage, impact, this.spec.mass)) p.v.eliminated = true
+    if (!p.finish && applyDamage(p.v.damage, impact, p.spec.mass)) p.v.eliminated = true
     this.note(p, impact)
   }
 
   private note(p: Player, impact: Impact) {
-    const delta = impact.force / this.spec.mass, { v } = p
+    const delta = impact.force / p.spec.mass, { v } = p
     if (delta < 0.4) return
     p.hits++
     if (delta > 1) p.weave.hit()

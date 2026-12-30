@@ -12,6 +12,10 @@ test('garage, settings, keys and best times', async ({ page }) => {
   await page.getByRole('button', { name: 'Garage' }).click()
   await expect(page.locator('#car-data')).toContainText('PS')
   await page.getByRole('button', { name: 'Blue' }).click(); await expect(page.getByRole('button', { name: 'Blue' })).toHaveAttribute('aria-pressed', 'true')
+  // Another car: its data, its body and its figures.
+  await page.getByRole('button', { name: /Werra 600/ }).click()
+  await expect(page.locator('#car-name')).toHaveText('Werra 600'); await expect(page.locator('#car-data')).toContainText('2.050 kg')
+  await expect.poll(() => game(page, g => (g as unknown as { spec: { id: string } }).spec.id), { timeout: 15_000 }).toBe('werra')
   await shot('garage'); await page.keyboard.press('Escape')
   await page.getByRole('button', { name: 'Settings' }).click()
   await page.getByLabel('Traction control').selectOption('false')
@@ -26,6 +30,7 @@ test('garage, settings, keys and best times', async ({ page }) => {
   await shot('settings'); await page.locator('#settings').getByRole('button', { name: 'Done' }).click()
   // The choices last, and the new key drives.
   await page.reload(); await expect(page.locator('#loading')).toBeHidden({ timeout: 20_000 })
+  expect(await game(page, g => (g as unknown as { spec: { id: string } }).spec.id)).toBe('werra')
   await page.getByRole('button', { name: /Free drive/ }).click()
   await expect.poll(() => game(page, g => g.phase)).toBe('driving')
   await page.keyboard.down('KeyS'); await expect.poll(() => game(page, g => g.input.controls.throttle)).toBe(1); await page.keyboard.up('KeyS')
@@ -40,7 +45,7 @@ test('garage, settings, keys and best times', async ({ page }) => {
   await expect(page.getByRole('heading', { name: 'Finished' })).toBeVisible({ timeout: 40_000 })
   await expect(page.locator('#sheet-text')).toContainText('first result'); await shot('finish')
   await page.getByRole('button', { name: 'Main menu' }).click(); await page.getByRole('button', { name: 'Best results' }).click()
-  await expect(page.locator('#times-own')).toContainText('km/h'); await expect(page.locator('#times-all')).toContainText('No online finish yet.')
+  await expect(page.locator('#times-own')).toContainText('Werra 600'); await expect(page.locator('#times-own')).toContainText('km/h'); await expect(page.locator('#times-all')).toContainText('No online finish yet.')
   await shot('times')
   expect(problems).toEqual([])
 })

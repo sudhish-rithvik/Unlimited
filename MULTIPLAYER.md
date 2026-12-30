@@ -6,6 +6,8 @@ Up to eight players race over a private invite link. The server decides everythi
 
 **Route.** The host's route is fixed when the lobby is created. A guest's browser asks for it first and loads that map.
 
+**Cars.** Every player drives their own choice. Server and browsers take its weight, size, engine and grip from the same table (`CARS`). The car cannot be changed during a race.
+
 **Runs.** Sprint and full route are won by time. In *Weave* the server counts points for three minutes. In *Last car standing* a hard contact, or falling 1.5 km behind the leader, puts a car out.
 
 **Best results.** The server keeps results of online races in `data/times.sqlite` (`TIMES_DB` sets another place). Results driven alone stay in the player's browser.

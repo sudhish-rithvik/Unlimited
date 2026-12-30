@@ -7,9 +7,9 @@ import type { Terrain } from '../shared/terrain.ts'
 import type { Traffic } from '../shared/traffic.ts'
 import { TICK, type Assists, type CarSpec, type Controls, type Impact, type VehicleState } from '../shared/vehicle.ts'
 
-export type Seat = { id: string; name: string; paint: string; ready: boolean; connected: boolean; left: boolean; finish: number; out: boolean; s: number; top: number; hits: number; points: number }
+export type Seat = { id: string; name: string; paint: string; car: string; ready: boolean; connected: boolean; left: boolean; finish: number; out: boolean; s: number; top: number; hits: number; points: number }
 export type Lobby = { phase: 'lobby' | 'countdown' | 'race' | 'results'; host: string; run: Run; density: number; weather: Weather; light: Light; order: number[]; watchers: string[]; players: Seat[] }
-export type Me = { name: string; paint: string; automatic: boolean; steering: number; abs: boolean; tc: boolean; esc: boolean }
+export type Me = { name: string; paint: string; car: string; automatic: boolean; steering: number; abs: boolean; tc: boolean; esc: boolean }
 type Snapshot = [tick: number, phase: 0 | 1 | 2, time: number, ack: number, own: number[], penalty: number, others: number[][], hits: Hit[], points?: number, chain?: number]
 
 export const endpoint = (import.meta.env.VITE_RACE_SERVER as string | undefined) || (import.meta.env.DEV ? `${location.protocol}//${location.hostname}:3000` : location.origin)

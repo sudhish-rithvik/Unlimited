@@ -29,7 +29,7 @@ class Engine extends AudioWorkletProcessor {
 }
 registerProcessor('engine', Engine)`
 
-export type Sound = { rpm: number; gear: number; load: number; speed: number; skid: number; inside: boolean; wet: number; rain: boolean; paved: boolean; near: { distance: number; pan: number; speed: number; heavy: boolean }[] }
+export type Sound = { cylinders: number; turbo: boolean; rpm: number; gear: number; load: number; speed: number; skid: number; inside: boolean; wet: number; rain: boolean; paved: boolean; near: { distance: number; pan: number; speed: number; heavy: boolean }[] }
 
 /** All sound is synthesised, so there are no recordings to license or load. */
 export class Audio {
@@ -75,14 +75,14 @@ export class Audio {
     if (!ctx || !this.engine) return
     const t = ctx.currentTime, set = (p: AudioParam, v: number, k = 0.04) => p.setTargetAtTime(v, t, k)
     set(this.master.gain, playing && !this.muted ? this.volume : 0, 0.08)
-    set(this.engine.parameters.get('rpm')!, s.rpm, 0.01); set(this.engine.parameters.get('load')!, s.load, 0.03)
+    set(this.engine.parameters.get('rpm')!, s.rpm * s.cylinders / 8, 0.01); set(this.engine.parameters.get('load')!, s.load, 0.03)
     set(this.engineGain.gain, (0.24 + 0.3 * s.load) * (s.inside ? 0.72 : 1))
     set(this.cabin.frequency, s.inside ? 2600 : 16000, 0.1)
     const fast = clamp(s.speed / 90, 0, 1)
     const { wind, road, skid, rain, turbo } = this.noise
     // Drops on the roof are duller than rain in the open.
     set(rain.filter.frequency, s.inside ? 700 : 2400, 0.1); set(rain.gain.gain, s.rain ? s.inside ? 0.5 : 0.3 : 0, 0.6)
-    const boost = clamp((s.rpm - 1800) / 4200, 0, 1) * s.load
+    const boost = s.turbo ? clamp((s.rpm - 1800) / 4200, 0, 1) * s.load : 0
     set(turbo.filter.frequency, 2600 + 5200 * clamp(s.rpm / 7000, 0, 1), 0.12); turbo.filter.Q.value = 14; set(turbo.gain.gain, boost * 0.32, boost > 0.1 ? 0.25 : 0.05)
     if (s.gear !== this.gear) { if (this.gear !== undefined && s.speed > 3) this.shift(); this.gear = s.gear }
     set(wind.filter.frequency, 380 + 900 * fast); wind.filter.Q.value = 0.5; set(wind.gain.gain, fast ** 2 * 0.75)

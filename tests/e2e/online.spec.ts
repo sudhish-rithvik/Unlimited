@@ -1,5 +1,6 @@
 import { Client } from '@colyseus/sdk'
 import { expect, test, type Browser, type Page } from '@playwright/test'
+import { carOf } from '../../src/shared/vehicle.ts'
 
 /* Two real browsers against the real server. */
 type Hook = { conditions: { sky: string; weather: string }; rig: { view: string; heading: number }; autopilot: boolean; phase: string; watching: number; clock: number; v: { s: number; d: number; vx: number; vz: number; eliminated: boolean }; online?: { corrections: number; seq: number; others: Map<number, { s: number; x: number; z: number; out: boolean }>; error: { x: number; z: number }; room: unknown }; rivals: { pose(i: number): { x: number; z: number } | undefined }; now: { x: number; z: number } }
@@ -16,19 +17,20 @@ async function open(page: Page, url: string, problems: string[]) {
 test.afterEach(({ browser }) => Promise.all(browser.contexts().map(c => c.close())))
 
 /** Two pages in one lobby, both ready to drive. */
-async function pair(browser: Browser, problems: string[], weather?: string, run?: string) {
+async function pair(browser: Browser, problems: string[], weather?: string, run?: string, cars = ['concept', 'concept']) {
   const options = { viewport: { width: 960, height: 540 } }
   const [a, b] = await Promise.all([browser.newContext(options).then(c => c.newPage()), browser.newContext(options).then(c => c.newPage())])
-  await open(a, '/?q=low', problems)
+  await open(a, `/?q=low&car=${cars[0]}`, problems)
   await a.getByRole('button', { name: /Race with friends/ }).click()
   await a.getByLabel('Your name').fill('Ada')
   await a.getByRole('button', { name: 'Create lobby' }).click()
   await expect(a.locator('#seats li')).toHaveCount(1)
   const link = await a.getByLabel('Invite link', { exact: true }).inputValue()
-  await open(b, `${link}&q=low`, problems)
+  await open(b, `${link}&q=low&car=${cars[1]}`, problems)
   await b.getByLabel('Your name').fill('Ben')
   await b.getByRole('button', { name: 'Join race' }).click()
   await expect(a.locator('#seats')).toContainText('Ben')
+  for (const p of [a, b]) for (const [i, id] of cars.entries()) await expect(p.locator('#seats li').nth(i)).toContainText(carOf(id).name)
   await expect(a.getByRole('button', { name: 'Start race' })).toBeDisabled()
   if (weather) {
     await a.locator('#lobby-light').selectOption('night'); await a.locator('#lobby-weather').selectOption(weather)
@@ -182,6 +184,20 @@ test('guests get the map of the host, by link and by code', async ({ browser }) 
   await expect(host.locator('#seats')).toContainText('Cem', { timeout: 20_000 }); expect(await route(late)).toBe('a1')
   // The own choice stays.
   await late.getByRole('button', { name: 'Leave' }).click(); expect(await late.evaluate(() => (JSON.parse(localStorage.getItem('unlimited.settings') ?? '{}') as { route?: string }).route ?? 'a9')).toBe('a9')
+  expect(problems).toEqual([])
+})
+
+test('two different cars race, each with its own body and behaviour', async ({ browser }) => {
+  const problems: string[] = [], [a, b] = await pair(browser, problems, undefined, undefined, ['kaede', 'werra'])
+  const cars = (p: Page) => game(p, g => { const h = g as unknown as { spec: { id: string }; rivals: { spec(i: number): { id: string } | undefined } }; return [h.spec.id, h.rivals.spec(0)?.id ?? '', h.rivals.spec(1)?.id ?? ''] })
+  await expect.poll(() => cars(a), { timeout: 10_000 }).toEqual(['kaede', '', 'werra']); await expect.poll(() => cars(b), { timeout: 10_000 }).toEqual(['werra', 'kaede', ''])
+  await game(a, g => { g.autopilot = true })
+  await expect.poll(() => game(a, g => g.v.s - g.online!.others.get(1)!.s), { timeout: 15_000 }).toBeGreaterThan(40)
+  await game(b, g => { g.autopilot = true })
+  await expect.poll(() => game(b, g => Math.hypot(g.v.vx, g.v.vz)), { timeout: 10_000 }).toBeGreaterThan(30)
+  await b.screenshot({ path: 'test-results/online-cars.png' })
+  // Browser and server calculate each car with the same data, otherwise every step would need a correction.
+  for (const p of [a, b]) { const f = await game(p, g => ({ n: g.online!.corrections, seq: g.online!.seq })); console.log(`corrections ${f.n} in ${f.seq} inputs`); expect(f.n).toBeLessThan(4) }
   expect(problems).toEqual([])
 })
 

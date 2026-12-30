@@ -17,7 +17,7 @@ const terrain = await Terrain.load(road, file.buffer.slice(file.byteOffset, file
 let id = '', bytes = 0
 const bots = []
 for (let i = 0; i < +players; i++) {
-  const options = { name: `Bot ${i + 1}`, paint: ['carmine', 'silver', 'blue', 'green', 'white', 'orange', 'yellow', 'graphite'][i % 8], automatic: true, steering: 1 }
+  const options = { name: `Bot ${i + 1}`, paint: ['carmine', 'silver', 'blue', 'green', 'white', 'orange', 'yellow', 'graphite'][i % 8], car: ['concept', 'havel', 'spree', 'kaede', 'lahn', 'werra'][i % 6], automatic: true, steering: 1 }
   const room = await (id ? new Client(url).joinById(id, options) : new Client(url).create('race', options)); id = room.roomId
   const bot = { room, driver: new Driver(), traffic: new Traffic(road, 1, 0), others: [], seq: 0, ack: 0, v: undefined, phase: 0, snaps: 0, gaps: [], last: 0, lag: [] }
   room.onMessage('lobby', l => { bot.lobby = l })

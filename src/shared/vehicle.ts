@@ -10,6 +10,7 @@ export type CarSpec = {
   front: number; cg: number
   torque: [number, number][]; idle: number; redline: number; gears: number[]; final: number; shift: number
   drag: number; lift: number; grip: number; brakes: number; spring: number; steer: number
+  cylinders: number; turbo: boolean
   /** Results of the simulation, checked by a test: seconds and metres. */
   measured: { to100: number; to200: number; stop: number }
 }
@@ -17,14 +18,55 @@ export type CarSpec = {
 /** Player cars. Figures describe original designs, not production vehicles. */
 export const CARS: CarSpec[] = [
   {
-    id: 'concept', name: 'Isar 710', category: 'Luxury coupé', drive: 'rwd',
+    id: 'concept', name: 'Isar 710', category: 'Mid-engine supercar', drive: 'rwd',
     mass: 1560, length: 4.36, width: 2.22, height: 1.15, wheelbase: 2.8, track: 1.96, radius: 0.384, front: 0.46, cg: 0.44,
     torque: [[900, 380], [1800, 610], [2600, 710], [5200, 710], [6400, 640], [7200, 540]], idle: 850, redline: 7200,
     gears: [3.9, 2.45, 1.72, 1.29, 1.02, 0.82, 0.66], final: 3.2, shift: 0.09,
-    drag: 0.62, lift: 0.75, grip: 1.16, brakes: 1.15, spring: 1.9, steer: 0.62,
+    drag: 0.62, lift: 0.75, grip: 1.16, brakes: 1.15, spring: 1.9, steer: 0.62, cylinders: 8, turbo: true,
     measured: { to100: 4.5, to200: 11.2, stop: 35.8 },
   },
+  {
+    id: 'havel', name: 'Havel GT', category: 'Luxury coupé', drive: 'rwd',
+    mass: 1810, length: 4.88, width: 1.95, height: 1.34, wheelbase: 2.86, track: 1.62, radius: 0.36, front: 0.52, cg: 0.49,
+    torque: [[900, 380], [1900, 690], [2400, 750], [5500, 750], [6500, 650], [7000, 560]], idle: 700, redline: 7000,
+    gears: [4.7, 3.1, 2.1, 1.65, 1.28, 1, 0.84, 0.67], final: 2.85, shift: 0.12,
+    drag: 0.61, lift: 0.3, grip: 1.08, brakes: 1.1, spring: 1.6, steer: 0.62, cylinders: 8, turbo: true,
+    measured: { to100: 5.4, to200: 13.3, stop: 37.8 },
+  },
+  {
+    id: 'spree', name: 'Spree 430', category: 'Track car', drive: 'rwd',
+    mass: 1330, length: 4.22, width: 1.91, height: 1.24, wheelbase: 2.47, track: 1.58, radius: 0.335, front: 0.41, cg: 0.42,
+    torque: [[1000, 250], [3000, 390], [5000, 440], [6300, 470], [8000, 440], [9000, 385]], idle: 950, redline: 9000,
+    gears: [3.75, 2.38, 1.72, 1.34, 1.11, 0.96, 0.84], final: 3.97, shift: 0.07,
+    drag: 0.78, lift: 1.5, grip: 1.27, brakes: 1.35, spring: 2.5, steer: 0.6, cylinders: 6, turbo: false,
+    measured: { to100: 3.8, to200: 10.9, stop: 32.0 },
+  },
+  {
+    id: 'kaede', name: 'Kaede R4', category: 'All-wheel-drive coupé', drive: 'awd',
+    mass: 1690, length: 4.64, width: 1.9, height: 1.37, wheelbase: 2.75, track: 1.57, radius: 0.35, front: 0.54, cg: 0.48,
+    torque: [[1000, 260], [2500, 500], [3300, 630], [5700, 630], [6700, 560], [7300, 490]], idle: 850, redline: 7300,
+    gears: [4.05, 2.35, 1.66, 1.27, 1, 0.8], final: 3.7, shift: 0.13,
+    drag: 0.66, lift: 0.55, grip: 1.14, brakes: 1.15, spring: 2, steer: 0.62, cylinders: 6, turbo: true,
+    measured: { to100: 3.4, to200: 11.6, stop: 35.5 },
+  },
+  {
+    id: 'lahn', name: 'Lahn 540', category: 'Performance sedan', drive: 'rwd',
+    mass: 1780, length: 4.8, width: 1.89, height: 1.42, wheelbase: 2.86, track: 1.56, radius: 0.345, front: 0.51, cg: 0.52,
+    torque: [[900, 300], [1700, 600], [2200, 650], [5400, 650], [6300, 560], [7000, 470]], idle: 700, redline: 7000,
+    gears: [5, 3.2, 2.14, 1.72, 1.31, 1, 0.82, 0.64], final: 3.15, shift: 0.12,
+    drag: 0.66, lift: 0.2, grip: 1.06, brakes: 1.05, spring: 1.7, steer: 0.64, cylinders: 6, turbo: true,
+    measured: { to100: 5.5, to200: 14.6, stop: 38.8 },
+  },
+  {
+    id: 'werra', name: 'Werra 600', category: 'Sports estate', drive: 'awd',
+    mass: 2050, length: 4.86, width: 1.91, height: 1.45, wheelbase: 2.9, track: 1.58, radius: 0.35, front: 0.54, cg: 0.55,
+    torque: [[900, 380], [1800, 760], [2200, 800], [4600, 800], [6000, 700], [6800, 600]], idle: 650, redline: 6800,
+    gears: [5, 3.2, 2.14, 1.72, 1.31, 1, 0.82, 0.64], final: 3.08, shift: 0.13,
+    drag: 0.72, lift: 0.2, grip: 1.05, brakes: 1.05, spring: 1.6, steer: 0.64, cylinders: 8, turbo: true,
+    measured: { to100: 3.7, to200: 12.1, stop: 38.8 },
+  },
 ]
+export const carOf = (id: unknown) => CARS.find(c => c.id === id) ?? CARS[0]
 
 export type Controls = { throttle: number; brake: number; steer: number; handbrake: boolean; shift: number }
 export type Assists = { automatic: boolean; abs: boolean; tc: boolean; esc: boolean; steering: number }

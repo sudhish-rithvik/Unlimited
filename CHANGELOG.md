@@ -1,5 +1,13 @@
 # Changelog
 
+## Six cars and Frankfurt to München, 30 December 2026
+
+- Choose between six cars in the garage: supercar, luxury coupé, track car, all-wheel-drive coupé, sedan and estate. Each has its own body, cabin, weight, engine, gears, grip and brakes.
+- Online every player drives their own choice, and the lobby shows it.
+- The five new cars have left-hand drive, with working instruments behind the steering wheel.
+- Best results name the car.
+- New route: Frankfurt to München, 86 km through the Spessart, past Würzburg and Nürnberg.
+
 ## Routes and new runs, 30 December 2026
 
 - Choose between five routes: München to Nürnberg, München to Stuttgart, Frankfurt to Köln, Berlin to Dresden and Hamburg to Bremen. Online everyone gets the host's route.

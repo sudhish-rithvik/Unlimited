@@ -10,4 +10,6 @@
 | Elevation GLO-30 | Copernicus, DLR, Airbus, ESA | [Copernicus DEM](https://dataspace.copernicus.eu/explore-data/data-collections/copernicus-contributing-missions/collections-description/COP-DEM) | Copernicus DEM licence | Shown in the menu | Resampled and scaled |
 | Land cover WorldCover 2021 | ESA | [esa-worldcover.org](https://esa-worldcover.org) | CC BY 4.0 | Shown in the menu | Resampled and scaled |
 
+The cars Havel GT, Spree 430, Kaede R4, Lahn 540 and Werra 600 are original designs made by `pipeline/assets/cars.py`. They use the wheels, tyres and brakes of Car Concept, so its licence and attribution also apply to those parts. Their names are German rivers and the Japanese word for maple, and stand for no manufacturer.
+
 Traffic vehicles, tree shapes, signs, barriers and bridges are original work made by scripts in this repository. All sounds are synthesised in the browser. Company names on lorries are invented.

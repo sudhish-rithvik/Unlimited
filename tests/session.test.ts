@@ -5,7 +5,7 @@ import { Driver } from '../src/shared/driver.ts'
 import { Road, type RouteData } from '../src/shared/road.ts'
 import { bodyOf, packCar, packOther, packState, Session, stepPlayer, unpackCar, unpackOther, unpackState } from '../src/shared/session.ts'
 import { Terrain } from '../src/shared/terrain.ts'
-import { idleControls, speedOf } from '../src/shared/vehicle.ts'
+import { CARS, idleControls, speedOf } from '../src/shared/vehicle.ts'
 
 const data = JSON.parse(readFileSync('public/routes/a9.json', 'utf8')) as RouteData, file = readFileSync('public/routes/a9.bin')
 const road = new Road(data), terrain = await Terrain.load(road, file.buffer.slice(file.byteOffset, file.byteOffset + file.byteLength) as ArrayBuffer)
@@ -22,8 +22,8 @@ test('a car predicted from the same inputs matches the server exactly', () => {
   const s = race(['a'], 0), [p] = s.players, driver = new Driver()
   let own = unpackState(packState(p.v)); const sent = new Map<number, ReturnType<typeof packState>>()
   for (let seq = 1; seq < 900; seq++) {
-    const c = driver.control(own, s.spec, road, s.traffic, 70)
-    stepPlayer(own, s.spec, c, p.assists, terrain, false); sent.set(seq, packState(own))
+    const c = driver.control(own, CARS[0], road, s.traffic, 70)
+    stepPlayer(own, CARS[0], c, p.assists, terrain, false); sent.set(seq, packState(own))
     s.input(p, seq, c); s.step()
     if (p.ack) assert.deepEqual(packState(p.v), sent.get(p.ack))
   }
@@ -54,7 +54,7 @@ test('two players who touch are both damaged', () => {
   for (let i = 0; i < 60; i++) { seq++; s.input(a, seq, idleControls()); s.input(b, seq, idleControls()); s.step() }
   assert.ok(a.v.damage.front > 0.05 && b.v.damage.rear > 0.05, JSON.stringify([a.v.damage, b.v.damage]))
   assert.ok(a.hits && b.hits)
-  assert.ok(Math.hypot(bodyOf(a.v, s.spec).x - b.v.x, a.v.z - b.v.z) > s.spec.length * 0.9)
+  assert.ok(Math.hypot(bodyOf(a.v, CARS[0]).x - b.v.x, a.v.z - b.v.z) > CARS[0].length * 0.9)
 })
 
 test('traffic survives packing', () => {
@@ -70,10 +70,10 @@ test('traffic survives packing', () => {
 test('eight drivers race through traffic to a result, well within real time', () => {
   const s = race(['1', '2', '3', '4', '5', '6', '7', '8']), drivers = s.players.map((_, i) => { const d = new Driver(); d.lane = i % 2 + 1; return d })
   // Start near the finish so that the race ends quickly.
-  s.players.forEach((p, i) => { const at = s.span[1] - 1500 - Math.floor(i / 2) * 25, lane = road.laneCentre(i % 2 + 1), f = road.frame(at); Object.assign(p.v, { x: f.x + f.tz * lane, z: f.z - f.tx * lane, y: terrain.surface(f.x + f.tz * lane, f.z - f.tx * lane, at).y + s.spec.cg, yaw: Math.atan2(f.tx, f.tz), s: at, d: lane }) })
+  s.players.forEach((p, i) => { const at = s.span[1] - 1500 - Math.floor(i / 2) * 25, lane = road.laneCentre(i % 2 + 1), f = road.frame(at); Object.assign(p.v, { x: f.x + f.tz * lane, z: f.z - f.tx * lane, y: terrain.surface(f.x + f.tz * lane, f.z - f.tx * lane, at).y + CARS[0].cg, yaw: Math.atan2(f.tx, f.tz), s: at, d: lane }) })
   s.traffic.cars.length = 0; s.traffic.populate(13400, 200)
   const begin = performance.now(); let ticks = 0
-  while (s.phase === 'race' && ticks < 60 * 200) { s.players.forEach((p, i) => s.input(p, ticks + 1, drivers[i].control(p.v, s.spec, road, s.traffic, 50 + i))); s.step(); ticks++ }
+  while (s.phase === 'race' && ticks < 60 * 200) { s.players.forEach((p, i) => s.input(p, ticks + 1, drivers[i].control(p.v, CARS[0], road, s.traffic, 50 + i))); s.step(); ticks++ }
   const each = (performance.now() - begin) / ticks
   console.log(`8 players: ${each.toFixed(2)} ms per tick, ${s.players.filter(p => p.finish).length} finished, ${s.players.filter(p => p.v.eliminated).length} out, ${s.traffic.cars.length} vehicles`)
   assert.equal(s.phase, 'results')
@@ -88,4 +88,16 @@ test('others are told where a car is and how damaged it is', () => {
   p.v.damage.front = 0.5; p.v.damage.cooling = 1
   const o = unpackOther(packOther(p, 3))
   assert.equal(o.index, 3); assert.ok(Math.abs(o.x - p.v.x) < 0.001); assert.equal(o.damage.front, 0.5); assert.equal(o.damage.engine, 0.7); assert.equal(o.damage.left, 0)
+})
+
+test('every car can race, and the chosen one decides how it drives', () => {
+  const s = new Session(terrain); s.density = 0
+  for (const c of CARS) s.choose(s.add(c.id, c.name, 'blue'), c.id)
+  s.choose(s.players[0], 'no such car'); assert.equal(s.players[0].spec, CARS[0])
+  s.start(5); s.traffic.cars.length = 0
+  while (s.phase === 'countdown') s.step()
+  for (let q = 1; q < 60 * 4; q++) { for (const p of s.players) s.input(p, q, { ...idleControls(), throttle: 1 }); s.step() }
+  const speeds = Object.fromEntries(s.players.map(p => [p.spec.id, speedOf(p.v)]))
+  assert.ok(speeds.kaede > speeds.lahn + 5, JSON.stringify(speeds))
+  assert.ok(s.players.every(p => !p.v.eliminated && speedOf(p.v) > 15), JSON.stringify(speeds))
 })

@@ -6,7 +6,7 @@ import { bodyOf, type Hit } from '../shared/session.ts'
 import { Road } from '../shared/road.ts'
 import { Terrain } from '../shared/terrain.ts'
 import { Traffic, KINDS } from '../shared/traffic.ts'
-import { applyDamage, CARS, collideRails, createVehicle, defaultAssists, forwardSpeed, idleControls, noDamage, speedOf, stepVehicle, TICK, type Controls, type Impact, type VehicleState } from '../shared/vehicle.ts'
+import { applyDamage, CARS, carOf, collideRails, createVehicle, defaultAssists, forwardSpeed, idleControls, noDamage, speedOf, stepVehicle, TICK, type CarSpec, type Controls, type Impact, type VehicleState } from '../shared/vehicle.ts'
 import { Audio } from './audio.ts'
 import { CameraRig, VIEW_NAMES, type View } from './camera.ts'
 import { Effects } from './effects.ts'
@@ -25,7 +25,7 @@ import { TerrainMesh } from './terrainmesh.ts'
 import { TrafficView } from './trafficView.ts'
 import { Trees } from './trees.ts'
 
-export type Settings = { paint: keyof typeof PAINTS; sky: SkyName; traffic: number; quality: Quality; steering: number; automatic: boolean; abs: boolean; tc: boolean; esc: boolean; volume: number; keys: Record<Bindable, string>; weather: Weather; route: string }
+export type Settings = { car: string; paint: keyof typeof PAINTS; sky: SkyName; traffic: number; quality: Quality; steering: number; automatic: boolean; abs: boolean; tc: boolean; esc: boolean; volume: number; keys: Record<Bindable, string>; weather: Weather; route: string }
 export type Run = Race | 'free'
 export type Result = { score: number; passes: number; chain: number; finished: boolean; time: number; distance: number; top: number; hits: number; cause: string }
 
@@ -42,7 +42,7 @@ export class Game {
   readonly audio = new Audio()
   readonly hud = new Hud()
   readonly rig: CameraRig
-  readonly spec = CARS[0]
+  spec: CarSpec
   phase: Phase = 'menu'
   v: VehicleState
   traffic: Traffic
@@ -87,18 +87,18 @@ export class Game {
     weather.kind = settings.weather; weather.wet = WEATHER[settings.weather].wet
     progress(0.5, 'Loading the car and traffic')
     const ground = new Ground(stage)
-    const [hero, trees, view] = await Promise.all([HeroCar.create(stage, CARS[0], PAINTS[settings.paint], true), Trees.create(stage, terrain), TrafficView.create(stage, road)])
+    const [hero, trees, view] = await Promise.all([HeroCar.create(stage, carOf(settings.car), PAINTS[settings.paint], true), Trees.create(stage, terrain), TrafficView.create(stage, road)])
     progress(0.75, 'Building the road')
     const parts = { roadMesh: new RoadMesh(stage, terrain, ground), tiles: new TerrainMesh(stage, terrain, ground), side: new Roadside(stage, terrain, ground), trees, view, hero }
     return new Game(stage, terrain, parts, settings)
   }
 
   private constructor(stage: Stage, terrain: Terrain, parts: Game['parts'], settings: Settings) {
-    this.stage = stage; this.terrain = terrain; this.road = terrain.road; this.parts = parts
+    this.stage = stage; this.terrain = terrain; this.road = terrain.road; this.parts = parts; this.spec = carOf(settings.car); this.garage.set(this.spec.id, parts.hero)
     this.rig = new CameraRig(stage.camera, terrain)
     this.effects = new Effects(stage); this.rain = new Rain(stage)
     this.conditions = { sky: settings.sky, weather: settings.weather }
-    this.rivals = new Rivals(stage, terrain, this.spec)
+    this.rivals = new Rivals(stage, terrain)
     this.scale = stage.spec.scale
     this.v = createVehicle(this.spec, terrain, 9080, this.road.laneCentre(1))
     this.traffic = new Traffic(this.road, 7, stage.spec.traffic * settings.traffic)
@@ -131,7 +131,30 @@ export class Game {
     void this.stage.light(sky, kind).catch(error => console.warn('The light could not be changed.', error))
   }
 
+  private readonly garage = new Map<string, HeroCar>()
+  /** Set while another car is being loaded. */
+  loading?: Promise<void>
+  /** Changes the own car in the main menu. The old one stays until the new one can be drawn. */
+  private choose(s: Settings) {
+    const spec = carOf(s.car)
+    if (spec === this.spec && !this.loading || this.phase !== 'menu') return
+    const turn = ++this.turn
+    this.loading = (async () => {
+      try {
+        const hero = this.garage.get(spec.id) ?? await HeroCar.create(this.stage, spec, PAINTS[s.paint], true)
+        this.garage.set(spec.id, hero)
+        if (turn !== this.turn) { if (hero !== this.parts.hero) hero.setVisible(false); return }
+        this.parts.hero.setVisible(false); this.parts.hero = hero; hero.setVisible(true); hero.setPaint(PAINTS[s.paint]); hero.wear.repair()
+        const { s: at, d } = this.v, speed = speedOf(this.v), f = this.road.frame(at), v = this.v = createVehicle(spec, this.terrain, at, d)
+        this.spec = spec; v.vx = f.tx * speed; v.vz = f.tz * speed; for (const w of v.wheels) w.omega = speed / spec.radius
+        this.before = this.now = poseOf(v, speed)
+      } catch (error) { console.warn('The car could not be loaded.', error) } finally { if (turn === this.turn) this.loading = undefined }
+    })()
+  }
+  private turn = 0
+
   apply(s: Settings) {
+    this.choose(s)
     this.wanted = { sky: s.sky, weather: s.weather }
     if (!this.online || this.phase === 'menu') this.setConditions(s.sky, s.weather)
     // In an online race the server uses the help chosen in the lobby until the race is over.
@@ -230,7 +253,7 @@ export class Game {
     this.setConditions(lobby.light, lobby.weather); weather.wet = WEATHER[lobby.weather].wet
     online.onHits = hits => this.feel(hits)
     this.directing = false; this.input.drag.x = this.input.drag.y = 0; this.parts.hero.setVisible(!online.spectator)
-    void this.rivals.set(lobby.players.map((p, index) => ({ index, name: p.name, paint: p.paint })).filter(p => p.index !== online.index))
+    void this.rivals.set(lobby.players.map((p, index) => ({ index, name: p.name, paint: p.paint, car: p.car })).filter(p => p.index !== online.index))
   }
 
   endOnline() { this.online = undefined; this.watching = -1; this.directing = false; this.rivals.clear(); this.parts.hero.setVisible(true); this.setConditions(this.wanted.sky, this.wanted.weather) }
@@ -377,7 +400,7 @@ export class Game {
 
   private readonly driver = new Driver()
   private drive() {
-    const others = [...this.online?.others.values() ?? []].map(o => ({ s: o.s, d: o.d, v: o.speed, length: this.spec.length, width: this.spec.width }))
+    const others = [...this.online?.others.values() ?? []].map(o => { const { length, width } = this.rivals.spec(o.index) ?? this.spec; return { s: o.s, d: o.d, v: o.speed, length, width } })
     return this.driver.control(this.v, this.spec, this.road, this.traffic, (this.phase === 'menu' ? 41 : 78) * WEATHER[this.conditions.weather].pace, others)
   }
 
@@ -402,20 +425,20 @@ export class Game {
     const inside = this.rig.view === 'cockpit' || this.rig.view === 'passenger'
     if (this.online) this.rivals.update(this.online, dt, t - 1, this.watching, inside, this.eye, performance.now())
     // Everything below follows the car that is shown: the own one, or another player's.
-    const watched = this.watching >= 0 ? this.rivals.pose(this.watching) : undefined, p = watched ?? own
+    const watched = this.watching >= 0 ? this.rivals.pose(this.watching) : undefined, p = watched ?? own, spec = watched && this.rivals.spec(this.watching) || this.spec
     stage.recentre(p.x, p.z)
     parts.hero.update(own, performance.now())
     parts.hero.setInside(inside && !watched && this.phase !== 'menu')
     this.input.drag.stay = this.watching >= 0
     Object.assign(this.rig, { lookX: this.input.look.x + this.debugLook, lookY: this.input.look.y, behind: this.input.look.behind })
-    const eye = this.phase === 'menu' && !this.debugView ? this.rig.orbit(p, this.spec.cg, stage.origin, this.time) : this.rig.update(p, this.spec.cg, stage.origin, dt, this.time)
-    parts.view.update(this.traffic, eye, [{ x: p.x, y: p.y - this.spec.cg, z: p.z, yaw: p.yaw, length: this.spec.length, width: this.spec.width }], live ? (t - 1) * TICK : 0, this.time, live ? dt : 0)
+    const eye = this.phase === 'menu' && !this.debugView ? this.rig.orbit(p, spec.cg, stage.origin, this.time) : this.rig.update(p, spec, stage.origin, dt, this.time)
+    parts.view.update(this.traffic, eye, [{ x: p.x, y: p.y - spec.cg, z: p.z, yaw: p.yaw, length: spec.length, width: spec.width }], live ? (t - 1) * TICK : 0, this.time, live ? dt : 0)
     this.eye = { x: eye.x, z: eye.z }
     // The road takes a few seconds to get wet or dry; the grip follows the forecast at once.
     weather.wet += clamp(WEATHER[this.conditions.weather].wet - weather.wet, -dt * 0.12, dt * 0.25)
     const lit = stage.dark
     parts.hero.lit = lit; this.rivals.light(lit)
-    stage.lamps(p.x + Math.sin(p.yaw) * 1.9, p.y - this.spec.cg + 0.66, p.z + Math.cos(p.yaw) * 1.9, p.yaw, p.pitch, this.conditions.sky === 'night' ? 26 : lit ? 1.5 : 0)
+    stage.lamps(p.x + Math.sin(p.yaw) * 1.9, p.y - spec.cg + 0.66, p.z + Math.cos(p.yaw) * 1.9, p.yaw, p.pitch, this.conditions.sky === 'night' ? 26 : lit ? 1.5 : 0)
     if (weather.wet > 0.4 || this.conditions.weather === 'rain') {
       const wheels = this.traffic.cars.map(c => { const b = this.traffic.body(c); return { x: b.x, y: this.road.frame(c.s).y, z: b.z, vx: b.vx, vz: b.vz, size: KINDS[c.kind].length > 10 ? 3.2 : 1.5 } })
       for (const q of [own, ...this.rivals.poses()]) wheels.push({ x: q.x - Math.sin(q.yaw) * 1.9, y: q.y - this.spec.cg, z: q.z - Math.cos(q.yaw) * 1.9, vx: Math.sin(q.yaw) * q.speed, vz: Math.cos(q.yaw) * q.speed, size: 1.7 })
@@ -427,7 +450,7 @@ export class Game {
     const a = parts.roadMesh.update(at, n), b = parts.tiles.update(eye.x, eye.z, n * 2), c = parts.side.update(at, n), d = parts.trees.update(eye.x, eye.z, this.rig.heading, n * 2)
     this.busy = a || b || c || d
     if (this.phase !== 'menu') this.hud.tally(this.run, this.score(), WEAVE.time - this.clock)
-    if (this.phase !== 'menu') this.hud.update(this.spec, this.road, { speed: p.speed, rpm: p.rpm, gear: p.gear, s: at, damage: seen?.damage ?? this.v.damage, out: seen?.out ?? this.v.eliminated }, this.clock, this.started, this.to, this.run !== 'free', this.online ? [...this.online.others.values()].filter(o => !o.left && o.index !== this.watching) : [])
+    if (this.phase !== 'menu') this.hud.update(spec, this.road, { speed: p.speed, rpm: p.rpm, gear: p.gear, s: at, damage: seen?.damage ?? this.v.damage, out: seen?.out ?? this.v.eliminated }, this.clock, this.started, this.to, this.run !== 'free', this.online ? [...this.online.others.values()].filter(o => !o.left && o.index !== this.watching) : [])
     if (this.online && this.phase !== 'menu') this.rank(this.online)
     this.sound(p, inside, live)
     stage.scene.render()
@@ -456,8 +479,9 @@ export class Game {
     const v = this.v, seen = this.watching >= 0 ? this.online?.others.get(this.watching) : undefined, here = seen ?? v
     const near = this.traffic.cars.map(c => ({ c, gap: Math.hypot(c.s - here.s, c.d - here.d) })).filter(o => o.gap < 55).sort((x, y) => x.gap - y.gap).slice(0, 2)
       .map(({ c, gap }) => ({ distance: gap, pan: (c.d - here.d) / 12, speed: Math.abs(c.v * c.dir - p.speed) * 0.7 + c.v * 0.3, heavy: KINDS[c.kind].length > 10 }))
+    const { cylinders, turbo } = seen && this.rivals.spec(this.watching) || this.spec
     this.audio.update({
-      rpm: p.rpm, gear: p.gear, load: seen ? (seen.out || seen.brake > 0.05 ? 0.1 : 0.8) : v.shifting > 0 ? 0.15 : v.throttle * (v.eliminated ? 0 : 1), speed: Math.abs(p.speed), skid: seen ? 0 : Math.max(...v.wheels.map(w => w.skid)), inside, wet: weather.wet, rain: this.conditions.weather === 'rain', paved: !!seen || v.wheels[2].paved, near,
+      cylinders, turbo,      rpm: p.rpm, gear: p.gear, load: seen ? (seen.out || seen.brake > 0.05 ? 0.1 : 0.8) : v.shifting > 0 ? 0.15 : v.throttle * (v.eliminated ? 0 : 1), speed: Math.abs(p.speed), skid: seen ? 0 : Math.max(...v.wheels.map(w => w.skid)), inside, wet: weather.wet, rain: this.conditions.weather === 'rain', paved: !!seen || v.wheels[2].paved, near,
     }, live && this.phase !== 'menu')
   }
 

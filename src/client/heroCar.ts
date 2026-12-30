@@ -35,17 +35,32 @@ export class HeroCar {
   private readonly inner: AbstractMesh[]
   readonly wear: Wear
 
-  static container?: Promise<AssetContainer>
-
-  static async create(stage: Stage, spec: CarSpec, paint: string, cockpit: boolean) {
-    HeroCar.container ??= LoadAssetContainerAsync('/models/concept.glb', stage.scene)
-    return new HeroCar(stage, spec, await HeroCar.container, paint, cockpit)
+  private static readonly files = new Map<string, Promise<AssetContainer>>()
+  private static load(stage: Stage, name: string) {
+    let file = HeroCar.files.get(name)
+    if (!file) { file = LoadAssetContainerAsync(`/models/${name}.glb`, stage.scene); HeroCar.files.set(name, file); file.catch(() => HeroCar.files.delete(name)) }
+    return file
   }
 
-  private constructor(stage: Stage, spec: CarSpec, source: AssetContainer, paint: string, cockpit: boolean) {
+  static async create(stage: Stage, spec: CarSpec, paint: string, cockpit: boolean) {
+    // Every car uses the wheels and brakes of the first one.
+    const [base, own] = await Promise.all([HeroCar.load(stage, 'concept'), spec.id === 'concept' ? undefined : HeroCar.load(stage, spec.id)])
+    return new HeroCar(stage, spec, base, own, paint, cockpit)
+  }
+
+  private constructor(stage: Stage, spec: CarSpec, base: AssetContainer, source: AssetContainer | undefined, paint: string, cockpit: boolean) {
     this.spec = spec
-    const made = source.instantiateModelsToScene(n => n, true, { doNotInstantiate: true })
-    const gltf = made.rootNodes[0] as TransformNode
+    const copy = (from: AssetContainer, predicate?: (part: { name: string }) => boolean) => from.instantiateModelsToScene(n => n, true, { doNotInstantiate: true, predicate }).rootNodes[0] as TransformNode
+    const gltf = copy(source ?? base)
+    if (source) {
+      const spare = copy(base, part => !/^(body|glass|interior|steering|plate)/.test(part.name)), hubs = new Map(gltf.getDescendants(false).map(n => [n.name, n as TransformNode]))
+      const size = spec.radius / 0.384
+      for (const n of spare.getChildren(undefined, true) as TransformNode[]) {
+        const hub = hubs.get(`hub_${n.name.slice(-2)}`); if (!hub) continue
+        n.parent = gltf; n.position.copyFrom(hub.position); n.scaling.set(0.95, size, size)
+      }
+      spare.dispose()
+    }
     this.root = new TransformNode('car', stage.scene)
     this.root.parent = stage.world
     this.root.rotationQuaternion = Quaternion.Identity()

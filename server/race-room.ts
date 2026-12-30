@@ -96,7 +96,7 @@ export class RaceRoom extends Room {
         session.step()
         if (session.phase !== 'lobby' && session.tick % 3 === 0) this.snapshot(session.tick % 6 === 0)
       }
-      if (session.phase !== phase) { phase = session.phase; if (phase === 'results') { this.snapshot(true); for (const p of session.players) if (scored(session.run) ? !p.left : p.finish) times.add(board(session.road.data.key, session.run), { name: p.name, time: p.finish, top: p.top, score: session.run === 'weave' ? p.weave.points : Math.round(p.v.s - session.span[0]), density: session.density }) } this.tell() }
+      if (session.phase !== phase) { phase = session.phase; if (phase === 'results') { this.snapshot(true); for (const p of session.players) if (scored(session.run) ? !p.left : p.finish) times.add(board(session.road.data.key, session.run), { name: p.name, car: p.spec.id, time: p.finish, top: p.top, score: session.run === 'weave' ? p.weave.points : Math.round(p.v.s - session.span[0]), density: session.density }) } this.tell() }
     }, 1000 / 60)
   }
 
@@ -105,6 +105,7 @@ export class RaceRoom extends Room {
   private describe(p: Player, d: Record<string, unknown>) {
     if ('name' in d) p.name = cleanName(d.name)
     if (typeof d.paint === 'string' && COLOURS.includes(d.paint)) p.paint = d.paint
+    if (typeof d.car === 'string') this.session.choose(p, d.car)
     if (typeof d.automatic === 'boolean') p.assists.automatic = d.automatic
     for (const k of ['abs', 'tc', 'esc'] as const) if (typeof d[k] === 'boolean') p.assists[k] = d[k]
     if ('steering' in d) p.assists.steering = number(d.steering, 0, 1)
@@ -115,7 +116,7 @@ export class RaceRoom extends Room {
     const { session } = this
     this.broadcast('lobby', {
       phase: session.phase, host: this.host, run: session.run, density: session.density, weather: session.weather, light: session.light, order: session.ranking(), watchers: [...this.watchers.values()].map(w => w.name),
-      players: session.players.map(p => ({ id: p.id, name: p.name, paint: p.paint, ready: p.ready, connected: p.connected, left: p.left, finish: p.finish, out: p.v.eliminated, s: Math.round(p.v.s), top: p.top, hits: p.hits, points: p.weave.points })),
+      players: session.players.map(p => ({ id: p.id, name: p.name, paint: p.paint, car: p.spec.id, ready: p.ready, connected: p.connected, left: p.left, finish: p.finish, out: p.v.eliminated, s: Math.round(p.v.s), top: p.top, hits: p.hits, points: p.weave.points })),
     })
   }
 

@@ -17,4 +17,6 @@
 
 **Shaders.** Surface code is written once in a small GLSL subset. `shader.ts` translates it to WGSL and adds it to Babylon's PBR material, so WebGPU and WebGL2 share one source.
 
+**Cars.** `CARS` in `vehicle.ts` holds the data of every car, and `public/models/<id>.glb` its body. `heroCar.ts` puts the wheels of `concept.glb` on all of them. A new car also needs seat positions in `camera.ts`.
+
 **Trees.** Near trees are instanced meshes and far trees are pictures. Tree shadows always use two crossed pictures.

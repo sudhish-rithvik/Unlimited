@@ -1,44 +1,44 @@
 import { Matrix, Vector3 } from '@babylonjs/core/Maths/math.vector'
 import { wrapAngle } from '../shared/math.ts'
 import type { Terrain } from '../shared/terrain.ts'
-import { TICK, type CarSpec } from '../shared/vehicle.ts'
+import { carOf, TICK, type CarSpec } from '../shared/vehicle.ts'
 import { HeroCar, PAINTS, type Pose } from './heroCar.ts'
 import type { Online } from './online.ts'
 import type { Stage } from './stage.ts'
 
-type Rival = { hero: HeroCar; label: HTMLElement; pose?: Pose; at: number; error: { x: number; z: number; yaw: number }; turned: number }
+type Rival = { hero: HeroCar; spec: CarSpec; label: HTMLElement; pose?: Pose; at: number; error: { x: number; z: number; yaw: number }; turned: number }
 
 /** The other players' cars and their name tags. */
 export class Rivals {
   private readonly cars = new Map<number, Rival>()
-  private readonly spare: HeroCar[] = []
+  private readonly spare: { hero: HeroCar; spec: CarSpec }[] = []
   private readonly stage: Stage
   private readonly terrain: Terrain
-  private readonly spec: CarSpec
   private turn = 0
 
-  constructor(stage: Stage, terrain: Terrain, spec: CarSpec) { this.stage = stage; this.terrain = terrain; this.spec = spec }
+  constructor(stage: Stage, terrain: Terrain) { this.stage = stage; this.terrain = terrain }
 
   light(on: boolean) { for (const r of this.cars.values()) r.hero.lit = on }
   poses() { return [...this.cars.values()].flatMap(r => r.pose ?? []) }
   pose(index: number) { return this.cars.get(index)?.pose }
+  spec(index: number) { return this.cars.get(index)?.spec }
   hero(index: number) { return this.cars.get(index)?.hero }
 
   /** Builds one car per opponent. Cars are kept for the next race. */
-  async set(seats: { index: number; name: string; paint: string }[]) {
+  async set(seats: { index: number; name: string; paint: string; car: string }[]) {
     const turn = ++this.turn
     this.clear()
     for (const seat of seats) {
-      const hero = this.spare.pop() ?? await HeroCar.create(this.stage, this.spec, PAINTS.carmine, true)
-      if (turn !== this.turn) { hero.setVisible(false); this.spare.push(hero); return }
+      const spec = carOf(seat.car), kept = this.spare.findIndex(k => k.spec === spec), hero = kept >= 0 ? this.spare.splice(kept, 1)[0].hero : await HeroCar.create(this.stage, spec, PAINTS.carmine, true)
+      if (turn !== this.turn) { hero.setVisible(false); this.spare.push({ hero, spec }); return }
       hero.setPaint(PAINTS[seat.paint as keyof typeof PAINTS] ?? PAINTS.silver); hero.wear.repair(); hero.setInside(false); hero.setInterior(false); hero.setVisible(false)
       const label = document.createElement('div'); label.className = 'tag'; label.textContent = seat.name; label.hidden = true
       document.getElementById('tags')!.append(label)
-      this.cars.set(seat.index, { hero, label, at: -1, error: { x: 0, z: 0, yaw: 0 }, turned: 0 })
+      this.cars.set(seat.index, { hero, spec, label, at: -1, error: { x: 0, z: 0, yaw: 0 }, turned: 0 })
     }
   }
 
-  clear() { for (const r of this.cars.values()) { r.hero.setVisible(false); r.label.remove(); this.spare.push(r.hero) } this.cars.clear() }
+  clear() { for (const r of this.cars.values()) { r.hero.setVisible(false); r.label.remove(); this.spare.push({ hero: r.hero, spec: r.spec }) } this.cars.clear() }
 
   /** `lead` is the part of a tick that has passed since the last simulation step. */
   update(online: Online, dt: number, lead: number, riding: number, inside: boolean, eye: { x: number; z: number }, now: number) {
@@ -57,9 +57,9 @@ export class Rivals {
       } else { const k = Math.exp(-dt * 9); r.error.x *= k; r.error.z *= k; r.error.yaw *= k }
       const px = x + r.error.x, pz = z + r.error.z, heading = yaw + r.error.yaw, s = o.s + o.speed * t, sin = Math.sin(heading), cos = Math.cos(heading)
       const lift = o.y - this.terrain.surface(o.x, o.z, o.s).y
-      r.turned = (r.turned + o.speed / this.spec.radius * dt) % (Math.PI * 200)
+      r.turned = (r.turned + o.speed / r.spec.radius * dt) % (Math.PI * 200)
       const wheels = [0, 1, 2, 3].map(i => {
-        const lx = (i % 2 ? 1 : -1) * this.spec.track / 2, lz = (i < 2 ? 1 : -1) * this.spec.wheelbase / 2
+        const lx = (i % 2 ? 1 : -1) * r.spec.track / 2, lz = (i < 2 ? 1 : -1) * r.spec.wheelbase / 2
         return { angle: r.turned, ground: this.terrain.surface(px + cos * lx + sin * lz, pz - sin * lx + cos * lz, s).y }
       })
       const pose: Pose = r.pose = { x: px, y: this.terrain.surface(px, pz, s).y + lift, z: pz, yaw: heading, pitch: o.pitch, roll: o.roll, steer: o.steer, rpm: o.rpm, gear: o.gear, brake: o.brake, speed: o.speed, wheels }
