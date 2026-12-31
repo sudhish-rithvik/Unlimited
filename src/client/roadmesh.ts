@@ -1,7 +1,7 @@
 import { Mesh } from '@babylonjs/core/Meshes/mesh'
 import { VertexData } from '@babylonjs/core/Meshes/mesh.vertexData'
 import type { PBRMaterial } from '@babylonjs/core/Materials/PBR/pbrMaterial'
-import { INNER, Road, type Frame } from '../shared/road.ts'
+import { INNER, Road, SLIP_HALF, type Frame } from '../shared/road.ts'
 import type { Terrain } from '../shared/terrain.ts'
 import { coverWeights, weather, type Ground } from './ground.ts'
 import { NOISE, Surface, type SurfaceCode } from './shader.ts'
@@ -81,11 +81,13 @@ rd_tar = max(rd_tar, band(rd_x - (rd_crack - 0.33) * 2.6, -0.011, 0.011, rd_fq) 
 rd_col = mix(rd_col, vec3(0.018), rd_tar);
 
 // Dirt gathers at both edges.
-float rd_edge = max(smoothstep(-0.25, -1.05, rd_q), smoothstep(rd_w + 1.6, rd_w + 3.1, rd_q));
+float rd_edge = max(smoothstep(-0.25, -1.05, rd_q), smoothstep(rd_w + 1.6, rd_w + 3.1, rd_q) * (1.0 - step(0.5, v_along.z)));
 rd_col = mix(rd_col, vec3(0.17, 0.15, 0.115) * (0.6 + 2.0 * rd_grain), rd_edge * (0.25 + 0.5 * vnoise(vec2(rd_s / 2.3, rd_d * 2.0))));
 
 // Paint: 0.30 m edge lines and 0.15 m lane lines, 6 m long with 12 m gaps.
-float rd_paint = band(rd_q, -0.32, -0.02, rd_fq) + band(rd_q, rd_w, rd_w + 0.3, rd_fq);
+// Beside an exit road the outer line is broken.
+float rd_gap = mix(band(fract(rd_s / 9.0) * 9.0, 0.0, 6.0, rd_fs), 0.6667, smoothstep(4.0, 9.0, rd_fs));
+float rd_paint = band(rd_q, -0.32, -0.02, rd_fq) + band(rd_q, rd_w, rd_w + 0.3, rd_fq) * mix(1.0, rd_gap, step(0.5, v_along.z));
 float rd_k = floor(rd_q / 3.75 + 0.5);
 float rd_dash = band(rd_q - rd_k * 3.75, -0.075, 0.075, rd_fq) * step(0.5, rd_k) * step(rd_k * 3.75, rd_w - 1.6);
 float rd_period = fract(rd_s / 18.0) * 18.0;
@@ -158,10 +160,24 @@ export class RoadMesh {
           const y = f.y + Road.crossfall(f.bank, d) - (c === 4 ? 0.3 : 0)
           pos.push(f.x + f.tz * d - bx, y - by, f.z - f.tx * d - bz)
           roadAt.push(d, r * STEP, f.lanes, ((index % 97) + 97) % 97)
-          along.push(f.tx, f.tz, 0, 0)
+          along.push(f.tx, f.tz, road.slip(s0 + r * STEP, side) === undefined ? 0 : 1, 0)
         }
       }
       grid(idx, start, rows, cols, side > 0)
+    }
+    // Exit roads are painted as a motorway of one lane. The part that lies on the pavement is left out.
+    for (const slip of road.slips) if (slip.from < s0 + CHUNK && slip.to > s0) {
+      const a = Math.max(slip.from, s0), b = Math.min(slip.to, s0 + CHUNK), n = Math.max(1, Math.round((b - a) / 5)), start = pos.length / 3, { side } = slip
+      for (let r = 0; r <= n; r++) {
+        const s = a + (b - a) * r / n, f = road.frame(s), edge = road.edge(f.lanes), c = road.slip(s, side) ?? -SLIP_HALF, y = f.y + Road.crossfall(f.bank, side * edge)
+        const right = Math.max(c + SLIP_HALF, 0), left = Math.min(right, Math.max(c - SLIP_HALF, 0))
+        for (const [out, drop] of [[left, left > 0.01 ? 0.3 : 0], [left, 0], [(left + right) / 2, 0], [right, 0], [right + 0.02, 0.3]]) {
+          const d = side * (edge + out)
+          pos.push(f.x + f.tz * d - bx, y - drop - by, f.z - f.tx * d - bz)
+          roadAt.push(side * (INNER + 1.875 + out - c), s - s0, 1, (((index % 97) + 97) % 97) + 0.4); along.push(f.tx, f.tz, 0, 0)
+        }
+      }
+      grid(idx, start, n + 1, 5, side > 0)
     }
     const pavement = this.mesh('road', pos, idx, this.material, bx, by, bz)
     pavement.setVerticesData('a_road', new Float32Array(roadAt), false, 4)

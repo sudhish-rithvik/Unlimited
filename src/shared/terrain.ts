@@ -1,5 +1,5 @@
 import { clamp, lerp, noise2, smoothstep } from './math.ts'
-import { Road, VERGE, type Frame, type Projection } from './road.ts'
+import { Road, SLIP_HALF, VERGE, type Frame, type Projection } from './road.ts'
 
 export const COVER = { grass: 0, crop: 1, forest: 2, built: 3, water: 4, bare: 5 } as const
 
@@ -95,7 +95,9 @@ export class Terrain {
     const f = this.road.frame(at.s, frame)
     const edge = this.road.edge(f.lanes), side = Math.sign(at.d) || 1
     const shoulder = f.y + Road.crossfall(f.bank, side * edge)
-    const out = Math.abs(at.d) - edge
+    const wide = this.road.apron(at.s, side)
+    if (wide && Math.abs(at.d) > edge && Math.abs(at.d) <= edge + wide) return shoulder - 0.06
+    const out = Math.abs(at.d) - edge - wide
     const level = shoulder - 0.06 - clamp(out, 0, VERGE) * 0.07
     if (out <= VERGE) return level
     const t = out - VERGE
@@ -112,6 +114,8 @@ export class Terrain {
     if (at) {
       const f = this.road.frame(at.s, frame), edge = this.road.edge(f.lanes), d = Math.abs(at.d)
       if (d <= edge) return { y: f.y + Road.crossfall(f.bank, at.d), paved: d > 1.6, at }
+      const c = this.road.slip(at.s, Math.sign(at.d))
+      if (c !== undefined && Math.abs(d - edge - c) <= SLIP_HALF) return { y: f.y + Road.crossfall(f.bank, Math.sign(at.d) * edge), paved: true, at }
     }
     return { y: this.ground(x, z, at), paved: false, at }
   }

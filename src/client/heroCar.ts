@@ -40,7 +40,8 @@ export class HeroCar {
   private static readonly files = new Map<string, Promise<AssetContainer>>()
   private static load(stage: Stage, name: string) {
     let file = HeroCar.files.get(name)
-    if (!file) { file = LoadAssetContainerAsync(`/models/${name}.glb`, stage.scene); HeroCar.files.set(name, file); file.catch(() => HeroCar.files.delete(name)) }
+    // Glass is drawn by `wear.ts`. The file's own transmission would make the engine draw the whole scene twice in every frame.
+    if (!file) { file = LoadAssetContainerAsync(`/models/${name}.glb`, stage.scene, { pluginOptions: { gltf: { extensionOptions: { KHR_materials_transmission: { enabled: false } } } } }); HeroCar.files.set(name, file); file.catch(() => HeroCar.files.delete(name)) }
     return file
   }
 

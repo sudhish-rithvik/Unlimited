@@ -56,3 +56,15 @@ Measured without vertical sync at 1920x1080 and full resolution scale, except th
 - The occasional 30 to 60 ms frames without vertical sync are not explained yet.
 
 Repeat with `npm run bench -- http://localhost:3000/ high ultra`. Set `VSYNC=1` to count late frames.
+
+## Draw calls, 31 December 2026
+
+Counted on High at km 17 of München to Nürnberg, with traffic, averaged over the frames of 1.5 seconds. These numbers do not depend on how busy the computer is.
+
+| | Scene | Shadow maps |
+| --- | --- | --- |
+| With buildings, before | 1011 | 354 |
+| Without the second pass | 312 | 363 |
+| With larger groups of houses and shadow lists for each distance zone | 305 | 185 |
+
+The second pass came from the `KHR_materials_transmission` extension in `concept.glb`, whose wheels all cars share. The engine rendered the whole scene once more so that glass could bend it. `heroCar.ts` now switches it off, and a browser test checks that it stays off.

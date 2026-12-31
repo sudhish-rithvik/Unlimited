@@ -31,6 +31,7 @@ export const ROUTES: RouteInfo[] = [
   { key: 'fm', from: 'Frankfurt', to: 'München', shield: '3', sprint: [12000, 20000], about: 'through the Spessart forest' },
   { key: 'a24', from: 'Berlin', to: 'Hamburg', shield: '24', sprint: [14000, 22000], about: 'through the Prignitz' },
   { key: 'bm', from: 'Berlin', to: 'München', shield: '9', sprint: [60000, 68000], about: 'over the Franconian Forest' },
+  { key: 'hm', from: 'Hamburg', to: 'München', shield: '7', sprint: [60000, 68000], about: 'through the Kassel hills' },
 ]
 export const routeOf = (key: unknown) => ROUTES.find(r => r.key === key)
 

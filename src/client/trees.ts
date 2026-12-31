@@ -8,6 +8,7 @@ import type { PBRMaterial } from '@babylonjs/core/Materials/PBR/pbrMaterial'
 import { hash, noise2, random, smoothstep, wrapAngle } from '../shared/math.ts'
 import { StandardMaterial } from '@babylonjs/core/Materials/standardMaterial'
 import { COVER, type Terrain } from '../shared/terrain.ts'
+import type { Houses } from './houses.ts'
 import { NOISE, Surface, type SurfaceCode } from './shader.ts'
 import type { Stage } from './stage.ts'
 
@@ -121,6 +122,9 @@ export class Trees {
     })
   }
 
+  /** Trees keep clear of these. */
+  houses?: Houses
+
   update(x: number, z: number, heading: number, budget: number) {
     const range = this.stage.spec.trees, r = Math.ceil(range / CELL), ci = Math.floor(x / CELL), cj = Math.floor(z / CELL)
     const todo: [number, number, number][] = []
@@ -158,7 +162,7 @@ export class Trees {
       if (near) {
         at = road.project(x, z)
         if (at) {
-          const out = Math.abs(at.d) - road.edge(road.lanes(at.s))
+          const out = Math.abs(at.d) - road.edge(road.lanes(at.s)) - road.apron(at.s, Math.sign(at.d))
           if (out < 10) continue
           // Planted scrub and rows of trees along the motorway fence.
           const belt = noise2(at.s / 120, Math.sign(at.d) * 7, 9)
@@ -166,6 +170,7 @@ export class Trees {
           if (road.data.overpasses.some(o => Math.abs(o.s - at!.s) < 26 / Math.sin(Math.max(40, o.skew) * Math.PI / 180))) continue
         } else if (roll > chance) continue
       } else if (roll > chance) continue
+      if (cover === COVER.built && this.houses?.near(x, z, 2.5)) continue
       // Spruce and pine stand in blocks; broadleaves take the edges.
       const conifer = noise2(x / 210, z / 210, 31) + (forest ? 0.12 : -0.35)
       const kind = conifer > 0.56 ? (noise2(x / 300, z / 300, 41) > 0.5 ? 2 : 3) : kindRoll < 0.6 ? 0 : 1

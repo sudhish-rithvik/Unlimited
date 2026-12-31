@@ -23,6 +23,17 @@ for (const route of ROUTES) test(`${route.from} to ${route.to} is drivable`, asy
   assert.ok(gap < 4, `ground is ${gap.toFixed(1)} m away from the road`)
   for (const run of ['sprint', 'full'] as const) { const [a, b] = span(road, run); assert.ok(a >= 200 && b - a > 7000 && b < road.length, `${run} ${a} to ${b}`) }
   assert.ok(data.exits.filter(e => !e.kind).length > 5); assert.ok(data.exits.every(e => e.s >= 0 && e.s <= road.length))
+  // Exit roads are paved over their whole length, level with the motorway, and keep clear of bridges and tunnels.
+  assert.ok(road.slips.length > 10)
+  for (const q of road.slips) {
+    let last: number | undefined
+    for (let s = q.from + 2; s < q.to; s += 4) {
+      const f = road.frame(s), d = q.side * (road.edge(f.lanes) + road.slip(s, q.side)!), at = terrain.surface(f.x + f.tz * d, f.z - f.tx * d, s)
+      assert.ok(at.paved, `${q.name} is not paved at ${s}`); assert.ok(last === undefined || Math.abs(at.y - last) < 0.4, `step at ${s}`); last = at.y
+      assert.equal(road.outerRail(s, q.side), false); assert.equal(road.tunnel(s), undefined)
+    }
+    assert.ok(!data.overpasses.some(o => o.s > q.from && o.s < q.to))
+  }
   // The road must not cross or touch itself, because positions are looked up from the map.
   for (let s = 0; s < road.length; s += 100) { const f = road.frame(s), p = road.project(f.x, f.z); assert.ok(p && Math.abs(p.s - s) < 2, `${s} is mistaken for ${p?.s}`) }
 })

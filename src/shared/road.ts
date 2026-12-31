@@ -19,10 +19,16 @@ export type RouteData = {
   /** Which motorway each section belongs to. */
   refs: [number, string][]
   overpasses: { s: number; skew: number; width: number }[]
+  /** Stretches with a roof over the whole motorway, from and to. */
+  tunnels?: [number, number][]
   terrain: Grid; cover: Grid; attribution: string
 }
 export type Grid = { x: number; z: number; cell: number; w: number; h: number }
 export type Frame = { x: number; y: number; z: number; tx: number; tz: number; grade: number; k: number; bank: number; lanes: number }
+/** An exit road that leaves one carriageway, runs beside it and joins again. */
+export type Slip = { from: number; to: number; side: 1 | -1; name: string }
+/** Half the pavement width of an exit road, and its whole length. */
+export const SLIP_HALF = 2.6, SLIP_LENGTH = 510
 export type Projection = { s: number; d: number }
 
 const HASH = 128
@@ -79,12 +85,42 @@ export class Road {
       if (r < runs.length - 1 && runs[r + 1][0] - s < 80) value = lerp(value, runs[r + 1][1], smoothstep(-80, 80, s - runs[r + 1][0]))
       this.lanesAt[i] = value
     }
+    this.planSlips()
     for (let i = 0; i < n; i++) {
       const key = this.key(Math.floor(x[i] / HASH), Math.floor(z[i] / HASH))
       const bucket = this.buckets.get(key)
       if (bucket) bucket.push(i); else this.buckets.set(key, [i])
     }
   }
+
+  readonly slips: Slip[] = []
+  private readonly slipAt = new Map<number, Slip>()
+  /** Exit roads go where no bridge, tunnel or other exit road is in the way. */
+  private planSlips() {
+    const { exits, overpasses, tunnels = [] } = this.data, half = SLIP_LENGTH / 2
+    for (const side of [1, -1] as const) {
+      let last = -Infinity
+      for (const e of exits) for (const shift of [0, -60, 60, -120, 120, -180, 180, -240, 240]) {
+        const from = Math.round((e.s + shift - half) / 10) * 10, to = from + SLIP_LENGTH
+        if (from < Math.max(150, last + 150) || to > this.length - 150) continue
+        if (overpasses.some(o => o.s > from - 25 && o.s < to + 25) || tunnels.some(([a, b]) => b > from - 60 && a < to + 60)) continue
+        const slip: Slip = { from, to, side, name: e.name }
+        this.slips.push(slip); last = to
+        for (let i = Math.floor(from / 10); i <= Math.floor(to / 10); i++) this.slipAt.set(i * 2 + +(side > 0), slip)
+        break
+      }
+    }
+  }
+
+  /** Middle of the exit road at a place, in metres beyond the outer edge of the pavement. */
+  slip(s: number, side: number): number | undefined {
+    const slip = this.slipAt.get(Math.floor(s / 10) * 2 + +(side > 0))
+    if (!slip || s < slip.from || s > slip.to) return undefined
+    const t = Math.min(s - slip.from, slip.to - s)
+    return -SLIP_HALF + 1.95 * smoothstep(0, 45, t) + 12.15 * smoothstep(125, 225, t)
+  }
+  /** Extra level width that an exit road needs beyond the pavement. */
+  apron(s: number, side: number) { const c = this.slip(s, side); return c === undefined ? 0 : Math.max(0, c + SLIP_HALF) }
 
   private key(i: number, j: number) { return (i + 4096) * 16384 + j + 4096 }
 
@@ -170,8 +206,13 @@ export class Road {
     return { s, d: (px - f.x) * f.tz - (pz - f.z) * f.tx }
   }
 
+  /** The tunnel at a place on the road, or one that is at most `near` metres away. */
+  tunnel(s: number, near = 0) { return this.data.tunnels?.find(([a, b]) => s >= a - near && s <= b + near) }
+
   /** Whether a guardrail stands beside the outer shoulder. Gaps appear on level ground and at exits. */
   outerRail(s: number, side: 1 | -1) {
+    if (this.tunnel(s, 12)) return true
+    if (this.slip(s, side) !== undefined) return false
     for (const e of this.data.exits) if (!e.kind && s > e.s - 60 && s < e.s + 60) return true
     const cell = Math.floor(s / 240)
     const v = Math.sin(cell * 91.7 + side * 13.1) * 43758.5453

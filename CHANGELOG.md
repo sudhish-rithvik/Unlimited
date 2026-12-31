@@ -1,5 +1,14 @@
 # Changelog
 
+## Towns, tunnels, exits and changing light, 31 December 2026
+
+- Houses, blocks of flats, halls and churches stand where the land-cover data marks towns. Windows light up at night.
+- The motorway's roofed sections at Hösbach, Würzburg, Bayreuth and Hamburg are tunnels with lamps and echo.
+- Exit roads leave the motorway beside it, can be driven, and join again.
+- Light can change during a drive: from day through evening and sunset into night and back, in ten minutes. Online everyone sees the same.
+- The scene was drawn twice in every frame because of a glass setting in one car file. That is gone, and shadow maps only draw what reaches into them.
+- New route: Hamburg to München, 168 km through Hannover, Kassel and Fulda. All nine planned routes are in.
+
 ## Light, glass and rounder shapes, new runs and two routes, 31 December 2026
 
 - Colour grading and bloom are set for each kind of light, and evenings are warmer.

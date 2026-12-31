@@ -29,7 +29,7 @@ class Engine extends AudioWorkletProcessor {
 }
 registerProcessor('engine', Engine)`
 
-export type Sound = { cylinders: number; turbo: boolean; rpm: number; gear: number; load: number; speed: number; skid: number; inside: boolean; wet: number; rain: boolean; paved: boolean; near: { distance: number; pan: number; speed: number; heavy: boolean }[] }
+export type Sound = { cylinders: number; turbo: boolean; rpm: number; gear: number; load: number; speed: number; skid: number; inside: boolean; wet: number; rain: boolean; paved: boolean; tunnel: boolean; near: { distance: number; pan: number; speed: number; heavy: boolean }[] }
 
 /** All sound is synthesised, so there are no recordings to license or load. */
 export class Audio {
@@ -38,6 +38,7 @@ export class Audio {
   private engine?: AudioWorkletNode
   private engineGain!: GainNode
   private cabin!: BiquadFilterNode
+  private echo!: GainNode
   private readonly noise: Record<string, { filter: BiquadFilterNode; gain: GainNode; pan?: StereoPannerNode }> = {}
   private buffer!: AudioBuffer
   volume = 0.7
@@ -54,6 +55,11 @@ export class Audio {
     const d = this.buffer.getChannelData(0); let pink = 0
     for (let i = 0; i < d.length; i++) { pink = pink * 0.96 + (Math.random() * 2 - 1) * 0.12; d[i] = pink + (Math.random() * 2 - 1) * 0.18 }
     this.cabin = ctx.createBiquadFilter(); this.cabin.type = 'lowpass'; this.cabin.frequency.value = 16000; this.cabin.connect(this.master)
+    // Echo between tunnel walls: noise that dies away, duller towards its end.
+    const room = ctx.createBuffer(2, ctx.sampleRate * 1.8, ctx.sampleRate)
+    for (let c = 0; c < 2; c++) { const r = room.getChannelData(c); let dull = 0; for (let i = 0; i < r.length; i++) { const t = i / ctx.sampleRate; dull += (Math.random() * 2 - 1 - dull) * (0.75 * Math.exp(-t * 2.2) + 0.08); r[i] = dull * Math.exp(-t * 3.4) * (t < 0.012 ? 0 : 1) } }
+    const hall = ctx.createConvolver(); hall.buffer = room; this.echo = ctx.createGain(); this.echo.gain.value = 0
+    this.cabin.connect(this.echo).connect(hall).connect(this.master)
     for (const [name, type] of [['wind', 'bandpass'], ['road', 'lowpass'], ['skid', 'bandpass'], ['pass0', 'bandpass'], ['pass1', 'bandpass'], ['rain', 'highpass'], ['turbo', 'bandpass']] as const) {
       const src = ctx.createBufferSource(), filter = ctx.createBiquadFilter(), gain = ctx.createGain()
       src.buffer = this.buffer; src.loop = true; src.loopStart = 0; filter.type = type; gain.gain.value = 0
@@ -78,6 +84,7 @@ export class Audio {
     set(this.engine.parameters.get('rpm')!, s.rpm * s.cylinders / 8, 0.01); set(this.engine.parameters.get('load')!, s.load, 0.03)
     set(this.engineGain.gain, (0.24 + 0.3 * s.load) * (s.inside ? 0.72 : 1))
     set(this.cabin.frequency, s.inside ? 2600 : 16000, 0.1)
+    set(this.echo.gain, s.tunnel ? s.inside ? 0.35 : 0.6 : 0, 0.15)
     const fast = clamp(s.speed / 90, 0, 1)
     const { wind, road, skid, rain, turbo } = this.noise
     // Drops on the roof are duller than rain in the open.

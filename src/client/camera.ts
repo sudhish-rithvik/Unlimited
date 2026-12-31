@@ -56,6 +56,8 @@ export class CameraRig {
     this.camera.position.set(position.x - origin.x, position.y, position.z - origin.z)
     return position
   }
+  /** Set while the car is in a tunnel, where the helicopter cannot follow. */
+  roof = false
   kick(amount: number) { this.bump = Math.min(1.5, this.bump + amount) }
 
   /** Places the camera and returns its map position. Orientation and position are relative to `origin`. */
@@ -81,15 +83,16 @@ export class CameraRig {
       // A trackside camera waits ahead and hands over once the car has gone by.
       if (!this.anchor || Vector3.Distance(this.anchor, new Vector3(p.x, this.anchor.y, p.z)) > 190 || !this.ready) {
         const hit = this.terrain.road.project(p.x, p.z)
-        const s = (hit?.s ?? 0) + 110, f = this.terrain.road.frame(s), d = (this.terrain.road.edge(f.lanes) + 3.2) * (Math.floor(s / 170) % 3 ? 1 : -0.02)
+        const s = (hit?.s ?? 0) + 110, f = this.terrain.road.frame(s), edge = this.terrain.road.edge(f.lanes), roof = !!this.terrain.road.tunnel(s, 15)
+        const d = roof ? edge - 0.4 : (edge + 3.2) * (Math.floor(s / 170) % 3 ? 1 : -0.02)
         const x = f.x + f.tz * d, z = f.z - f.tx * d
-        this.anchor = new Vector3(x, Math.max(f.y, this.terrain.surface(x, z).y) + (d < 5 ? 2.4 : 1.5), z)
+        this.anchor = new Vector3(x, Math.max(f.y, this.terrain.surface(x, z).y) + (roof || d < 5 ? 2.4 : 1.5), z)
       }
       position = this.anchor.clone()
       const dx = p.x - position.x, dz = p.z - position.z, far = Math.hypot(dx, dz)
       yaw = Math.atan2(dx, dz); pitch = Math.atan2(position.y - ground - 0.7, far)
       fov = clamp(9 / Math.max(far, 6), 0.1, 0.95)
-    } else if (this.view === 'aerial') {
+    } else if (this.view === 'aerial' && !this.roof) {
       // Slow to turn, like a helicopter that flies along beside the road.
       if (!this.ready) this.yaw = p.yaw
       this.yaw = wrapAngle(this.yaw + wrapAngle(p.yaw - this.yaw) * (1 - Math.exp(-dt * 1.2)))

@@ -1,6 +1,6 @@
 # Unlimited
 
-A browser racing game on the German Autobahn. Eight routes are built from OpenStreetMap, elevation and land-cover data:
+A browser racing game on the German Autobahn. Nine routes are built from OpenStreetMap, elevation and land-cover data:
 
 | Route | In the game | Real motorway |
 | --- | --- | --- |
@@ -12,6 +12,7 @@ A browser racing game on the German Autobahn. Eight routes are built from OpenSt
 | A3 and A9 Frankfurt to München | 86.0 km | 385.3 km |
 | A24 Berlin to Hamburg | 58.1 km | 255.5 km |
 | A9 Berlin to München | 123.6 km | 552.3 km |
+| A7, A3 and A9 Hamburg to München | 168.1 km | 753.6 km |
 
 Drive against the clock, against your own ghost or through the night, weave through traffic for points, or see how far one life or 15 minutes take you. Choose one of six cars. Drive alone, or race up to eight friends over an invite link. The earlier version of the game is still at `/prototype.html`.
 

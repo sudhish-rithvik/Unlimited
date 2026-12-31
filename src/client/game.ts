@@ -15,6 +15,7 @@ import { Effects } from './effects.ts'
 import { WEATHER, type Weather } from '../shared/weather.ts'
 import { Ground, weather } from './ground.ts'
 import { Rain } from './rain.ts'
+import { Houses } from './houses.ts'
 import { HeroCar, PAINTS, poseOf, type Pose } from './heroCar.ts'
 import { Hud } from './hud.ts'
 import { ghosts } from './panels.ts'
@@ -77,7 +78,7 @@ export class Game {
   private overAt = 0
   private slow = 0
   private scale: number
-  private readonly parts: { roadMesh: RoadMesh; tiles: TerrainMesh; side: Roadside; trees: Trees; view: TrafficView; hero: HeroCar }
+  private readonly parts: { roadMesh: RoadMesh; tiles: TerrainMesh; side: Roadside; trees: Trees; houses: Houses; view: TrafficView; hero: HeroCar }
 
   static async create(route: string, canvas: HTMLCanvasElement, settings: Settings, webgl: boolean, progress: (share: number, text: string) => void) {
     const get = async (url: string) => { const r = await fetch(url); if (!r.ok) throw new Error(`Could not load ${url} (${r.status}).`); return r }
@@ -86,13 +87,14 @@ export class Game {
     const road = new Road(data), terrain = await Terrain.load(road, packed)
     progress(0.3, 'Starting the graphics')
     const stage = await Stage.create(canvas, settings.quality, webgl)
+    stage.roofed = !!data.tunnels?.length
     await stage.light(settings.sky, settings.weather)
     weather.kind = settings.weather; weather.wet = WEATHER[settings.weather].wet
     progress(0.5, 'Loading the car and traffic')
     const ground = new Ground(stage)
     const [hero, trees, view] = await Promise.all([HeroCar.create(stage, carOf(settings.car), PAINTS[settings.paint], true), Trees.create(stage, terrain), TrafficView.create(stage, road)])
     progress(0.75, 'Building the road')
-    const parts = { roadMesh: new RoadMesh(stage, terrain, ground), tiles: new TerrainMesh(stage, terrain, ground), side: new Roadside(stage, terrain, ground), trees, view, hero }
+    const parts = { roadMesh: new RoadMesh(stage, terrain, ground), tiles: new TerrainMesh(stage, terrain, ground), side: new Roadside(stage, terrain, ground), trees, houses: trees.houses = new Houses(stage, terrain), view, hero }
     return new Game(stage, terrain, parts, settings)
   }
 
@@ -473,6 +475,8 @@ export class Game {
     // Everything below follows the car that is shown: the own one, or another player's.
     const watched = this.watching >= 0 ? this.rivals.pose(this.watching) : undefined, p = watched ?? own, spec = watched && this.rivals.spec(this.watching) || this.spec
     stage.recentre(p.x, p.z)
+    const place = watched ? this.online!.others.get(this.watching)!.s : this.v.s, roof = !!this.road.tunnel(place)
+    stage.tunnel(this.road, place); this.rig.roof = !!this.road.tunnel(place, 45)
     parts.hero.update(own, performance.now()); this.moveGhost(live ? dt : 0)
     parts.hero.setInside(inside && !watched && this.phase !== 'menu')
     this.input.drag.stay = this.watching >= 0
@@ -485,19 +489,20 @@ export class Game {
     // The road takes a few seconds to get wet or dry; the grip follows the forecast at once.
     sheen.light = stage.haze; sheen.rain += clamp((this.conditions.weather === 'rain' ? 1 : 0) - sheen.rain, -dt * 0.2, dt * 0.5)
     weather.wet += clamp(WEATHER[this.conditions.weather].wet - weather.wet, -dt * 0.12, dt * 0.25)
-    const lit = stage.dark
+    stage.drift(this.phase === 'menu' ? 0 : this.clock)
+    const lit = stage.dark || roof
     parts.hero.lit = lit; this.rivals.light(lit)
-    stage.lamps(p.x + Math.sin(p.yaw) * 1.9, p.y - spec.cg + 0.66, p.z + Math.cos(p.yaw) * 1.9, p.yaw, p.pitch, this.conditions.sky === 'night' ? 26 : lit ? 1.5 : 0)
+    stage.lamps(p.x + Math.sin(p.yaw) * 1.9, p.y - spec.cg + 0.66, p.z + Math.cos(p.yaw) * 1.9, p.yaw, p.pitch, stage.sky === 'night' ? 26 : lit ? 1.5 : 0)
     if (weather.wet > 0.4 || this.conditions.weather === 'rain') {
       const wheels = this.traffic.cars.map(c => { const b = this.traffic.body(c); return { x: b.x, y: this.road.frame(c.s).y, z: b.z, vx: b.vx, vz: b.vz, size: KINDS[c.kind].length > 10 ? 3.2 : 1.5 } })
       for (const q of [own, ...this.rivals.poses()]) wheels.push({ x: q.x - Math.sin(q.yaw) * 1.9, y: q.y - this.spec.cg, z: q.z - Math.cos(q.yaw) * 1.9, vx: Math.sin(q.yaw) * q.speed, vz: Math.cos(q.yaw) * q.speed, size: 1.7 })
-      this.rain.update(weather.wet, this.conditions.weather === 'rain', eye, wheels, inside && this.phase !== 'menu', live ? dt : 0)
+      this.rain.update(weather.wet, this.conditions.weather === 'rain' && !roof, eye, wheels, inside && this.phase !== 'menu', live ? dt : 0)
     } else this.rain.update(0, false, eye, [], false, dt)
     const seen = watched ? this.online!.others.get(this.watching) : undefined, at = seen?.s ?? this.v.s
     // Build at most a little scenery per frame; more while nothing has been shown yet.
     const n = this.busy ? 6 : 1
-    const a = parts.roadMesh.update(at, n), b = parts.tiles.update(eye.x, eye.z, n * 2), c = parts.side.update(at, n), d = parts.trees.update(eye.x, eye.z, this.rig.heading, n * 2)
-    this.busy = a || b || c || d
+    const a = parts.roadMesh.update(at, n), b = parts.tiles.update(eye.x, eye.z, n * 2), c = parts.side.update(at, n), d = parts.trees.update(eye.x, eye.z, this.rig.heading, n * 2), h = parts.houses.update(eye.x, eye.z, n)
+    this.busy = a || b || c || d || h
     if (this.phase !== 'menu') this.hud.tally(this.run, this.score(), this.run === 'weave' ? WEAVE.time - this.clock : this.run === 'endure' ? ENDURE - this.clock : undefined, this.gap)
     if (this.phase !== 'menu') this.hud.update(spec, this.road, { speed: p.speed, rpm: p.rpm, gear: p.gear, s: at, damage: seen?.damage ?? this.v.damage, out: seen?.out ?? this.v.eliminated }, this.clock, this.started, this.to, this.run !== 'free', this.online ? [...this.online.others.values()].filter(o => !o.left && o.index !== this.watching) : [])
     if (this.online && this.phase !== 'menu') this.rank(this.online)
@@ -530,7 +535,7 @@ export class Game {
       .map(({ c, gap }) => ({ distance: gap, pan: (c.d - here.d) / 12, speed: Math.abs(c.v * c.dir - p.speed) * 0.7 + c.v * 0.3, heavy: KINDS[c.kind].length > 10 }))
     const { cylinders, turbo } = seen && this.rivals.spec(this.watching) || this.spec
     this.audio.update({
-      cylinders, turbo,      rpm: p.rpm, gear: p.gear, load: seen ? (seen.out || seen.brake > 0.05 ? 0.1 : 0.8) : v.shifting > 0 ? 0.15 : v.throttle * (v.eliminated ? 0 : 1), speed: Math.abs(p.speed), skid: seen ? 0 : Math.max(...v.wheels.map(w => w.skid)), inside, wet: weather.wet, rain: this.conditions.weather === 'rain', paved: !!seen || v.wheels[2].paved, near,
+      cylinders, turbo,      rpm: p.rpm, gear: p.gear, load: seen ? (seen.out || seen.brake > 0.05 ? 0.1 : 0.8) : v.shifting > 0 ? 0.15 : v.throttle * (v.eliminated ? 0 : 1), speed: Math.abs(p.speed), skid: seen ? 0 : Math.max(...v.wheels.map(w => w.skid)), inside, wet: weather.wet, tunnel: !!this.road.tunnel(here.s), rain: this.conditions.weather === 'rain' && !this.road.tunnel(here.s), paved: !!seen || v.wheels[2].paved, near,
     }, live && this.phase !== 'menu')
   }
 

@@ -24,3 +24,7 @@ uv run pipeline/map/build.py a9
 The scripts in `pipeline/assets` build models and textures with Blender. They read source files from `pipeline/cache/assets`, which must be downloaded by hand from the pages in [ASSET_LICENSES.md](ASSET_LICENSES.md); there is no download script yet. The five own cars need no source files: `blender -b --factory-startup -P pipeline/assets/cars.py` builds them from the shapes in `car_shapes.py`.
 
 Long slip roads: the first request follows links for six steps. Links that still end nowhere are followed further in a second, small request (`links.json`). Without it Hamburg to München missed the interchange at Biebelried and turned round 70 km later, so `build.py` now stops when a road turns back on itself.
+
+Tunnels: stretches tagged `tunnel=yes` with at least 150 m of real road become `tunnels` in the route file; bridges inside them are dropped. In the game they are roofed boxes on the ground, as most of the real ones are.
+
+Exit roads and buildings are not in the route files. `Road` places an exit road of 510 m at every exit where no bridge or tunnel is in the way, the same on server and browser. `src/client/houses.ts` puts buildings on land-cover cells marked as built up.

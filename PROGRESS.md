@@ -1,6 +1,6 @@
 # Progress
 
-Last updated 30 December 2026.
+Last updated 31 December 2026.
 
 ## Completed
 
@@ -14,16 +14,17 @@ Last updated 30 December 2026.
 - Phase 13, first part: a route menu with München to Nürnberg, München to Stuttgart, Frankfurt to Köln, Berlin to Dresden and Hamburg to Bremen. Friends load the host's route. Two new kinds of run: weaving for points, and one life (online: last car standing).
 - Phase 13, second part: Frankfurt to München, and five more cars to choose, alone and online.
 - Phase 13, third part: time trial with a ghost, night race, endurance, convoy, Berlin to Hamburg and Berlin to München.
+- Phase 13, last part: Hamburg to München. Tunnels with lamps and echo, buildings, exit roads and light that changes during a drive.
 - Visual effects across the game: colour grading, bloom per light, depth of field while a car is shown, tinted glass with rain drops, brighter lamps, flying pieces and earth, metallic paint, rounded edges on roadside and traffic parts.
 - Parts of later phases that the slice needed: collisions, damage and elimination, menu and HUD, engine and road sound, automatic resolution.
 
 ## Not finished in phases 2 to 7
 
-- No drivable exit ramps or interchanges, no tunnels, no buildings, no grass tufts.
+- Exit roads run beside the motorway and join it again; they lead nowhere else, and there are no interchanges with a second motorway. No grass tufts.
 
 ## Pending
 
-The rest of phase 13: Berlin to Hamburg, Berlin to München and Hamburg to München, for which map data is being downloaded. Then endurance, private convoy, time trial and night-only races, optimisation and release checks. Light and weather are chosen before a drive; they do not change by themselves during one.
+Optimisation and release checks. Weather is chosen before a drive and does not change by itself during one.
 
 ## Known problems
 
@@ -41,7 +42,8 @@ The rest of phase 13: Berlin to Hamburg, Berlin to München and Hamburg to Münc
 - Leaves look flat close up.
 - Headlights light surfaces but cast no shadows, and wet roads do not mirror lamps. Drops on the windscreen are not wiped away, because there are no wipers.
 - Best times do not say which weather they were driven in.
-- No tunnel echo, because no tunnels are built yet, also not where the real A8 has them, and no birds or wind in trees.
+- Buildings stand in the real built-up areas, but their places and shapes are made up. Roofed sections below 150 m of real road, such as two on the A8, are left out. No birds or wind in trees.
+- While the light changes, the mirrored sky is swapped half-way, when the sun is dimmed.
 - After hours of work the computer ran every version much slower, and High fell below 60 FPS. The new version is also about 8 % slower than the one before weather was added. See the performance report.
 - Uncapped, High shows occasional frames of 30 to 60 ms. None were late in the runs at 60 Hz.
 
@@ -55,6 +57,5 @@ None.
 
 ## Next
 
-- Hamburg to München: the wrong turn at Biebelried is fixed in the pipeline, but the public map server refused parts of the download. Run `uv run --with rasterio pipeline/map/fetch.py hm` again (it continues where it stopped), then `uv run pipeline/map/build.py hm`, add the route to `src/shared/routes.ts`, drive it and look at it.
-- Light that changes during a drive, tunnels, buildings and exit ramps.
-- Then phase 14, optimisation, and phase 15, final checks.
+- Phase 14, optimisation: fewer draw calls and less work for each of them. The processor waits on these more than the graphics chip does.
+- Phase 15, final checks.

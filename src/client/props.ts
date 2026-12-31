@@ -5,10 +5,10 @@ import { NOISE, Surface, type SurfaceCode } from './shader.ts'
 import type { Stage } from './stage.ts'
 
 export type V3 = [number, number, number]
-/** Colour and finish: 0 painted, 1 galvanised steel, 2 concrete, 3 reflector. */
+/** Colour and finish: 0 painted, 1 galvanised steel, 2 concrete, 3 reflector, 4 lamp. */
 export type Paint = [number, number, number, number]
 export const STEEL: Paint = [0.46, 0.48, 0.49, 1], WHITE: Paint = [0.74, 0.74, 0.72, 0], BLACK: Paint = [0.02, 0.02, 0.022, 0]
-export const CONCRETE: Paint = [0.75, 0.75, 0.73, 2], ASPHALT: Paint = [0.09, 0.09, 0.095, 0], REFLECTOR: Paint = [0.9, 0.9, 0.9, 3]
+export const CONCRETE: Paint = [0.75, 0.75, 0.73, 2], ASPHALT: Paint = [0.09, 0.09, 0.095, 0], REFLECTOR: Paint = [0.9, 0.9, 0.9, 3], LAMP: Paint = [1, 0.86, 0.66, 4]
 
 const CODE: SurfaceCode = {
   attributes: { a_paint: 'vec4' },
@@ -39,6 +39,7 @@ g_rough = mix(mix(0.55, 0.42 + 0.22 * pr_dirt, pr_steel), 0.9, pr_conc);
 g_rough = mix(g_rough, 0.15, pr_refl);
 normalW = normalize(normalW + (vec3(pr_n.r, pr_n.g, pr_n.r) * 2.0 - 1.0) * 0.35 * pr_conc);
 `,
+  final: 'finalColor = vec4(mix(finalColor.rgb, v_paint.rgb * 5.0, step(3.5, v_paint.w)), finalColor.a);\n',
 }
 
 export function propsMaterial(stage: Stage): PBRMaterial {

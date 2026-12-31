@@ -126,6 +126,10 @@ def main(key):
     # Tags by real distance.
     tags = [ways[owner[i]]["tags"] for i in np.clip(np.searchsorted(real_s, rs, "right") - 1, 0, len(owner) - 1)]
     lanes, edges = runs([min(4, max(2, int(t.get("lanes", 3)))) for t in tags], 60)
+    # Roofs over the motorway of at least 150 real metres; short gaps in the tags are closed.
+    roof = nd.binary_closing(np.pad([t.get("tunnel") == "yes" for t in tags], 12), iterations=8)[12:-12]
+    marks = np.flatnonzero(np.diff(np.concatenate([[0], roof.astype(int), [0]])))
+    tunnels = [[int(a) * STEP, int(b) * STEP] for a, b in zip(marks[::2], marks[1::2]) if rs[min(b, len(rs) - 1)] - rs[a] >= 150]
     limits, limit_edges = runs([0 if t.get("maxspeed", "none") == "none" else int(t["maxspeed"]) if t["maxspeed"].isdigit() else 0 for t in tags], 40)
 
     def locate(x, z):
@@ -168,6 +172,7 @@ def main(key):
                 break
     bridges.sort(key=lambda b: b["s"]); spaced = []
     for b in bridges:
+        if any(a - 30 < b["s"] < e + 30 for a, e in tunnels): continue
         if not spaced or b["s"] - spaced[-1]["s"] > 260: spaced.append(b)
 
     # Land cover classes: 0 grass 1 crop 2 forest 3 built 4 water 5 bare
@@ -219,13 +224,13 @@ def main(key):
         "realKm": round(real_s[-1] / 1000, 1),
         "x": [round(v, 3) for v in p[:, 0] - origin[0]], "z": [round(v, 3) for v in p[:, 1] - origin[1]], "y": [round(v, 3) for v in y],
         "lanes": [[a * STEP, lanes[a]] for a in edges[:-1]], "limits": [[a * STEP, limits[a]] for a in limit_edges[:-1]],
-        "exits": exits, "towns": towns, "refs": [[a * STEP, main_ref[a]] for a in ref_edges[:-1]], "overpasses": spaced,
+        "exits": exits, "towns": towns, "refs": [[a * STEP, main_ref[a]] for a in ref_edges[:-1]], "overpasses": spaced, **({"tunnels": tunnels} if tunnels else {}),
         "terrain": grid_of(left, bottom, cell, dem.shape), "cover": grid_of(cleft, cbottom, ccell, cover_shape),
         "attribution": "© OpenStreetMap contributors (ODbL) · Copernicus DEM GLO-30 © DLR/Airbus, ESA · ESA WorldCover 2021 (CC BY 4.0)",
     }
     (out / f"{key}.json").write_text(json.dumps(data, ensure_ascii=False, separators=(",", ":")) + "\n")
     print(f"json {(out / f'{key}.json').stat().st_size // 1024} KB, bin {len(blob) // 1024} KB")
-    print("lanes", data["lanes"]); print("limits", data["limits"]); print("refs", data["refs"], "towns", towns); print("exits", [(e["s"], e["name"], e.get("ref"), e.get("kind")) for e in exits]); print("overpasses", len(spaced), spaced[:6])
+    print("tunnels", tunnels); print("lanes", data["lanes"]); print("limits", data["limits"]); print("refs", data["refs"], "towns", towns); print("exits", [(e["s"], e["name"], e.get("ref"), e.get("kind")) for e in exits]); print("overpasses", len(spaced), spaced[:6])
     print("cover share", {i: round(float((cover == i).mean()), 3) for i in range(6)})
 
 

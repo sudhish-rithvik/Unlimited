@@ -3,6 +3,7 @@ import { readFileSync } from 'node:fs'
 import { test } from 'node:test'
 import { Track } from '../src/shared/ghost.ts'
 import { Road, type RouteData } from '../src/shared/road.ts'
+import { CYCLE, CYCLE_TIME, lightAt } from '../src/shared/weather.ts'
 import { CONVOY, ENDURE, lightOf, RUNS, span, trafficOf } from '../src/shared/routes.ts'
 import { Session, type Player } from '../src/shared/session.ts'
 import { Terrain } from '../src/shared/terrain.ts'
@@ -63,4 +64,16 @@ test('endurance ends after its time and orders by distance, those who arrived fi
   for (let q = 1; s.phase === 'race' && q < 90; q++) { for (const p of [a, b, c]) s.input(p, q, { ...idleControls(), handbrake: true }); s.step() }
   assert.equal(s.phase, 'results'); assert.ok(s.time < ENDURE + 0.1 && c.finish > 0 && !a.finish)
   assert.deepEqual(s.ranking(), [2, 1, 0])
+})
+
+test('the changing light runs through all its lights without a jump', () => {
+  const seen = new Set<string>(); let before = lightAt(0)
+  assert.deepEqual(before, { from: 'day', to: 'evening', mix: 0 }); assert.deepEqual(lightAt(CYCLE_TIME), before)
+  for (let t = 0.5; t <= CYCLE_TIME * 1.5; t += 0.5) {
+    const now = lightAt(t); seen.add(now.from)
+    if (now.from === before.from) assert.ok(now.mix >= before.mix && now.mix - before.mix < 0.02)
+    else { assert.ok(before.mix > 0.97 && now.mix === 0); assert.equal(now.from, before.to) }
+    before = now
+  }
+  assert.equal(seen.size, new Set(CYCLE.map(c => c[0])).size)
 })

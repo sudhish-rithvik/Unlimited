@@ -107,6 +107,22 @@ test('a night race is dark whatever the settings say, and endurance ends after f
   await expect(page.locator('#times-own')).toContainText('km in 15:00')
 })
 
+test('the light changes during a drive', async ({ page }) => {
+  await page.goto('/?q=low&sky=cycle&run=free'); await expect(page.locator('#loading')).toBeHidden({ timeout: 20_000 })
+  const g = <T>(code: string) => page.evaluate(`(g => ${code})(window.__game)`) as Promise<T>
+  await expect.poll(() => g('g.phase'), { timeout: 10_000 }).toBe('driving')
+  for (const [clock, sky] of [[5, 'day'], [150, 'evening'], [280, 'sunset'], [400, 'night'], [540, 'sunset'], [602, 'day']] as const) {
+    await g(`{ g.clock = ${clock} }`); await expect.poll(() => g('g.stage.sky')).toBe(sky)
+  }
+})
+
+test('the scene is drawn once per frame', async ({ page }) => {
+  await page.goto('/?q=high&run=free'); await expect(page.locator('#loading')).toBeHidden({ timeout: 20_000 })
+  const targets = await page.evaluate(() => (window as any).__game.stage.scene.textures.filter((t: any) => t.isRenderTarget).map((t: any) => t.name)) as string[]
+  expect(targets).not.toContain('opaqueSceneTexture')
+  expect(targets).toContain('sun_CSMShadowMap')
+})
+
 test('a fast crash into a lorry ends the run', async ({ page }) => {
   const problems = await open(page, '&run=free')
   await page.evaluate(() => {

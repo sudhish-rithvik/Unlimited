@@ -20,3 +20,11 @@
 **Cars.** `CARS` in `vehicle.ts` holds the data of every car, and `public/models/<id>.glb` its body. `heroCar.ts` puts the wheels of `concept.glb` on all of them. A new car also needs seat positions in `camera.ts`.
 
 **Trees.** Near trees are instanced meshes and far trees are pictures. Tree shadows always use two crossed pictures.
+
+## Changing light
+
+`lightAt(seconds)` in `src/shared/weather.ts` turns the race clock into two lights and a mixture. `Stage.drift` shows it: the sky shader blends both panoramas, the haze, exposure and colours are mixed, and light from all around is mixed as spherical harmonics. The one sun moves and the mirrored sky is swapped half-way, when direct light is dimmed to nothing.
+
+## Tunnels
+
+`Stage.tunnel` gives every surface the nearest tunnel as a cubic curve. Surfaces inside it lose daylight away from the portals and get light from the lamps. The code is only compiled on routes that have tunnels.
