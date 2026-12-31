@@ -21,7 +21,7 @@ export class Times {
   }
   /** Shortest time first, or highest score first. */
   best(run: string, count = 10, byScore = false) {
-    return this.db.prepare(`SELECT name, car, time, top, score, density, at FROM times WHERE run = ? ORDER BY ${byScore ? 'score DESC' : 'time'}, id LIMIT ?`).all(run, count) as unknown as Entry[]
+    return this.db.prepare(`SELECT name, car, time, top, score, density, at FROM times WHERE run = ? ORDER BY ${byScore ? 'score DESC, time' : 'time'}, id LIMIT ?`).all(run, count) as unknown as Entry[]
   }
 }
 

@@ -5,7 +5,7 @@ import { Road, type RouteData } from '../src/shared/road.ts'
 import { packCar, packOther, packState, SEATS, Session, type Player } from '../src/shared/session.ts'
 import { Terrain } from '../src/shared/terrain.ts'
 import { isLight, isWeather } from '../src/shared/weather.ts'
-import { board, isRun, routeOf, scored, ROUTES } from '../src/shared/routes.ts'
+import { board, isRun, lightOf, routeOf, scored, ROUTES } from '../src/shared/routes.ts'
 import { times } from './times.ts'
 import { TICK } from '../src/shared/vehicle.ts'
 
@@ -69,7 +69,7 @@ export class RaceRoom extends Room {
       this.tell()
     })
     this.onMessage('start', client => {
-      if (client.sessionId !== this.host || session.phase !== 'lobby' || session.players.some(p => p.id !== this.host && !p.ready)) return
+      if (client.sessionId !== this.host || session.phase !== 'lobby' || session.players.some(p => p.id !== this.host && !p.ready) || !session.enough) return
       session.start(Math.floor(Math.random() * 1e6))
       this.tell()
     })
@@ -96,7 +96,7 @@ export class RaceRoom extends Room {
         session.step()
         if (session.phase !== 'lobby' && session.tick % 3 === 0) this.snapshot(session.tick % 6 === 0)
       }
-      if (session.phase !== phase) { phase = session.phase; if (phase === 'results') { this.snapshot(true); for (const p of session.players) if (scored(session.run) ? !p.left : p.finish) times.add(board(session.road.data.key, session.run), { name: p.name, car: p.spec.id, time: p.finish, top: p.top, score: session.run === 'weave' ? p.weave.points : Math.round(p.v.s - session.span[0]), density: session.density }) } this.tell() }
+      if (session.phase !== phase) { phase = session.phase; if (phase === 'results') { this.snapshot(true); for (const p of session.players) if (session.run !== 'convoy' && (scored(session.run) ? !p.left : p.finish)) times.add(board(session.road.data.key, session.run), { name: p.name, car: p.spec.id, time: p.finish || session.time, top: p.top, score: session.run === 'weave' ? p.weave.points : Math.round(Math.min(p.v.s, session.span[1]) - session.span[0]), density: session.density }) } this.tell() }
     }, 1000 / 60)
   }
 
@@ -115,7 +115,7 @@ export class RaceRoom extends Room {
   private tell() {
     const { session } = this
     this.broadcast('lobby', {
-      phase: session.phase, host: this.host, run: session.run, density: session.density, weather: session.weather, light: session.light, order: session.ranking(), watchers: [...this.watchers.values()].map(w => w.name),
+      phase: session.phase, host: this.host, run: session.run, density: session.density, weather: session.weather, light: lightOf(session.run, session.light), order: session.ranking(), watchers: [...this.watchers.values()].map(w => w.name),
       players: session.players.map(p => ({ id: p.id, name: p.name, paint: p.paint, car: p.spec.id, ready: p.ready, connected: p.connected, left: p.left, finish: p.finish, out: p.v.eliminated, s: Math.round(p.v.s), top: p.top, hits: p.hits, points: p.weave.points })),
     })
   }

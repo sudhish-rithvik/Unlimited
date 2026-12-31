@@ -1,7 +1,7 @@
 import type { Road } from './road.ts'
 import type { Terrain } from './terrain.ts'
 import { Weave, WEAVE } from './weave.ts'
-import { LIFE, span, type Run } from './routes.ts'
+import { CONVOY, ENDURE, LIFE, span, trafficOf, type Run } from './routes.ts'
 import { WEATHER, type Light, type Weather } from './weather.ts'
 import { KINDS, Traffic, type Kind, type TrafficCar } from './traffic.ts'
 import { applyDamage, CARS, carOf, collideBodies, collideRails, createVehicle, defaultAssists, forwardSpeed, idleControls, noDamage, speedOf, stepVehicle, TICK, type Assists, type Body, type CarSpec, type Controls, type Damage, type Impact, type VehicleState } from './vehicle.ts'
@@ -46,6 +46,8 @@ export class Session {
   /** Seconds since the start signal; negative during the countdown. */
   time = 0
   hits: Hit[] = []
+  /** Metres a convoy has driven together. */
+  together = 0
   private firstFinish = 0
   readonly terrain: Terrain
   readonly road: Road
@@ -66,17 +68,20 @@ export class Session {
   /** Changes a player's car. Only between races. */
   choose(p: Player, car: unknown) { p.spec = carOf(car) }
 
+  /** A convoy needs company. */
+  get enough() { return this.run !== 'convoy' || this.players.filter(p => !p.left).length > 1 }
+
   start(seed: number) {
     this.players = this.players.filter(p => !p.left)
     const [from] = this.span, lanes = Math.round(this.road.lanes(from))
-    this.traffic = new Traffic(this.road, seed, 13 * this.density)
+    this.traffic = new Traffic(this.road, seed, 13 * trafficOf(this.run, this.density))
     this.traffic.pace = WEATHER[this.weather].pace
     this.traffic.populate(from, 110)
     this.players.forEach((p, i) => {
       p.v = createVehicle(p.spec, this.terrain, from + 32 - Math.floor(i / 2) * 9, this.road.laneCentre(Math.max(0, lanes - 1 - i % 2)))
       Object.assign(p, { queue: [], ack: 0, credit: 0, waiting: 0, finish: 0, penalty: 0, top: 0, hits: 0, watch: -1, ready: false, weave: new Weave() })
     })
-    this.phase = 'countdown'; this.time = -3.6; this.firstFinish = 0; this.hits = []
+    this.phase = 'countdown'; this.time = -3.6; this.firstFinish = 0; this.hits = []; this.together = 0
   }
 
   lobby() { this.phase = 'lobby'; this.players = this.players.filter(p => !p.left) }
@@ -132,6 +137,13 @@ export class Session {
       // The last car on the road wins; alone it is a drive for distance.
       if (present.length > 1 && present.filter(p => !p.v.eliminated).length === 1) { const last = present.find(p => !p.v.eliminated)!; last.finish ||= this.time; this.phase = 'results' }
     }
+    if (this.run === 'convoy') {
+      const driving = present.filter(p => !p.finish && !p.v.eliminated).sort((a, b) => a.v.s - b.v.s), last = driving[0], close = driving.length > 1 && driving.at(-1)!.v.s - last.v.s <= CONVOY
+      if (close) this.together += Math.max(0, forwardSpeed(last.v)) * TICK
+      // Sent in the same place as the points of a weaving race.
+      for (const p of present) { p.weave.points = Math.round(this.together); p.weave.chain = close ? 2 : 1 }
+    }
+    if (this.run === 'endure' && this.time >= ENDURE) this.phase = 'results'
     // Over when nobody is still racing, or 90 seconds after the winner.
     if (!present.some(p => !p.finish && !p.v.eliminated) || this.firstFinish && this.time > this.firstFinish + 90) this.phase = 'results'
   }

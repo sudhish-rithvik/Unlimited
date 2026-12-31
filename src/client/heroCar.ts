@@ -42,13 +42,14 @@ export class HeroCar {
     return file
   }
 
-  static async create(stage: Stage, spec: CarSpec, paint: string, cockpit: boolean) {
+  /** A `ghost` can be seen through and casts no shadow. */
+  static async create(stage: Stage, spec: CarSpec, paint: string, cockpit: boolean, ghost = false) {
     // Every car uses the wheels and brakes of the first one.
     const [base, own] = await Promise.all([HeroCar.load(stage, 'concept'), spec.id === 'concept' ? undefined : HeroCar.load(stage, spec.id)])
-    return new HeroCar(stage, spec, base, own, paint, cockpit)
+    return new HeroCar(stage, spec, base, own, paint, cockpit, ghost)
   }
 
-  private constructor(stage: Stage, spec: CarSpec, base: AssetContainer, source: AssetContainer | undefined, paint: string, cockpit: boolean) {
+  private constructor(stage: Stage, spec: CarSpec, base: AssetContainer, source: AssetContainer | undefined, paint: string, cockpit: boolean, ghost: boolean) {
     this.spec = spec
     const copy = (from: AssetContainer, predicate?: (part: { name: string }) => boolean) => from.instantiateModelsToScene(n => n, true, { doNotInstantiate: true, predicate }).rootNodes[0] as TransformNode
     const gltf = copy(source ?? base)
@@ -104,7 +105,8 @@ export class HeroCar {
     this.wear = new Wear(this.root, gltf.getChildMeshes().filter(m => /^(body|glass|interior)/.test(m.parent!.name) || /^(body|glass|interior)/.test(m.name)), spec.length, spec.width)
     for (const mesh of gltf.getChildMeshes()) {
       mesh.isPickable = false
-      mesh.receiveShadows = true
+      mesh.receiveShadows = !ghost
+      if (ghost) { mesh.visibility = 0.38; if (mesh.material) mesh.material.needDepthPrePass = true; continue }
       if (/body|wheel|glass/.test(mesh.parent!.name + mesh.name) && mesh.material?.name !== 'Glass') stage.cast(mesh)
     }
   }

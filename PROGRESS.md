@@ -52,4 +52,10 @@ None.
 
 ## Next
 
-The three remaining routes, then the missing kinds of race.
+Work was paused on 30 December 2026 at the user's request. State at that point:
+
+- Time trial with a ghost, night race, endurance and convoy are written, with simulation tests. Still missing: browser tests for them, a look at their screens, a convoy driven by two browsers, and the documents.
+- Maps for Berlin to München (`bm`) and Hamburg to München (`hm`) are built but not in `src/shared/routes.ts`. They must be driven and looked at first.
+- Berlin to Hamburg (`a24`) has no map data. Run `uv run --with rasterio pipeline/map/fetch.py a24`, then `uv run pipeline/map/build.py a24`. Fetch one route at a time, because the map service refuses parallel requests.
+
+The user then asked for these effects across the whole game: bevels and subdivision (sharp or rounded where needed), procedural modelling, PBR materials, glass transmission, emissive lighting, soft shadows, particles, depth of field, and finally bloom and colour grading. First check which of them exist already, then add what is missing step by step, and measure the frame rate after each step.

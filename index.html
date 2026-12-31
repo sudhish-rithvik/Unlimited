@@ -22,10 +22,13 @@
     <section class="choices">
       <button class="go" data-run="sprint"><b>Sprint</b><span id="sprint-text"></span></button>
       <button class="go" data-run="full"><b>Full route</b><span id="full-text"></span></button>
+      <button class="go" data-run="trial"><b>Time trial</b><span>Empty road, against your best drive</span></button>
+      <button class="go" data-run="night"><b>Night race</b><span>The sprint by headlight</span></button>
+      <button class="go" data-run="endure"><b>Endurance</b><span>As far as you get in 15 minutes</span></button>
       <button class="go" data-run="weave"><b>Weave</b><span>Three minutes of close passes for points</span></button>
       <button class="go" data-run="life"><b>One life</b><span>How far without a hard contact?</span></button>
       <button class="go" data-run="free"><b>Free drive</b><span>No clock, no finish</span></button>
-      <button class="go wide" id="friends"><b>Race with friends</b><span>Up to eight players, by invite link</span></button>
+      <button class="go" id="friends"><b>Race with friends</b><span>Up to eight players, by invite link</span></button>
     </section>
     <nav class="more"><button class="plain" data-open="garage">Garage</button><button class="plain" data-open="settings">Settings</button><button class="plain" data-open="times">Best results</button></nav>
     <footer><p><kbd id="help-keys">W A S D</kbd> or arrow keys drive. Gamepads work too.</p>
@@ -62,7 +65,7 @@
 
   <section id="times" class="screen panel" aria-labelledby="times-title" hidden><div>
     <h2 id="times-title">Best results</h2><p id="times-route"></p>
-    <div class="tabs"><button data-times="sprint">Sprint</button><button data-times="full">Full route</button><button data-times="weave">Weave</button><button data-times="life">One life</button></div>
+    <div class="tabs"><button data-times="sprint">Sprint</button><button data-times="full">Full route</button><button data-times="trial">Time trial</button><button data-times="night">Night</button><button data-times="endure">Endurance</button><button data-times="weave">Weave</button><button data-times="life">One life</button></div>
     <h3>Yours, driving alone</h3><table><tbody id="times-own"></tbody></table>
     <h3>Online races on this server</h3><table><tbody id="times-all"></tbody></table>
     <div class="row"><button data-close>Done</button></div>
@@ -77,7 +80,7 @@
       <p id="watchers"></p>
       <p id="lobby-code"></p>
       <div class="invite"><input id="invite" readonly aria-label="Invite link"><button type="button" id="copy" class="plain">Copy invite</button></div>
-      <div class="pair"><label class="field">Route<select id="lobby-run"><option value="sprint">Sprint</option><option value="full">Full route</option><option value="weave">Weave, 3 minutes</option><option value="life">Last car standing</option></select></label>
+      <div class="pair"><label class="field">Route<select id="lobby-run"><option value="sprint">Sprint</option><option value="full">Full route</option><option value="trial">Time trial, empty road</option><option value="night">Night race</option><option value="endure">Endurance, 15 minutes</option><option value="weave">Weave, 3 minutes</option><option value="life">Last car standing</option><option value="convoy">Convoy, stay together</option></select></label>
       <label class="field">Traffic<select id="lobby-traffic"><option value="0.5">Light</option><option value="1">Normal</option><option value="1.5">Heavy</option></select></label></div>
       <div class="pair"><label class="field">Light<select id="lobby-light"><option value="day">Midday</option><option value="evening">Evening</option><option value="sunset">Sunset</option><option value="overcast">Overcast</option><option value="night">Night</option></select></label>
       <label class="field">Weather<select id="lobby-weather"><option value="clear">Dry</option><option value="rain">Rain</option><option value="fog">Fog</option></select></label></div>

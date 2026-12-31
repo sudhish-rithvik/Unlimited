@@ -1,3 +1,4 @@
+import { Track } from '../shared/ghost.ts'
 import { CARS, carOf } from '../shared/vehicle.ts'
 import type { Entry } from '../../server/times.ts'
 import type { Run, Settings } from './game.ts'
@@ -67,17 +68,29 @@ type Own = { time: number; top: number; at: string; score?: number; car?: string
 const STORE = 'unlimited.times'
 const read = (): Partial<Record<string, Own[]>> => { try { return JSON.parse(localStorage.getItem(STORE) ?? '{}') as Partial<Record<string, Own[]>> } catch { return {} } }
 
+const GHOST = 'unlimited.ghost'
+type Kept = { time: number; car: string; paint: string; marks: number[] }
+/** The best time trial on a route, to drive against. */
+export const ghosts = {
+  read(route: string): (Omit<Kept, 'marks'> & { track: Track }) | undefined {
+    try { const g = (JSON.parse(localStorage.getItem(GHOST) ?? '{}') as Record<string, Kept>)[route], track = g && Track.unpack(g.marks); return track && { time: g.time, car: g.car, paint: g.paint, track } } catch { return undefined }
+  },
+  keep(route: string, time: number, car: string, paint: string, track: Track) {
+    try { const all = JSON.parse(localStorage.getItem(GHOST) ?? '{}') as Record<string, Kept>; all[route] = { time: Math.round(time * 1000) / 1000, car, paint, marks: track.pack() }; localStorage.setItem(GHOST, JSON.stringify(all)) } catch { /* storage is optional */ }
+  },
+}
+
 /** Keeps a result and returns true if it is the best one so far. */
 export function keepResult(route: string, run: Run, r: { time: number; top: number; score: number; car: string }) {
   const all = read(), key = board(route, run), list = all[key] ?? [], before = list[0], points = scored(run)
-  const better = (a: Own, b: Own) => points ? (b.score ?? 0) - (a.score ?? 0) : a.time - b.time
+  const better = (a: Own, b: Own) => points ? (b.score ?? 0) - (a.score ?? 0) || a.time - b.time : a.time - b.time
   const own: Own = { time: r.time, top: r.top, car: r.car, at: new Date().toISOString().slice(0, 10), ...points && { score: r.score } }
   all[key] = [...list, own].sort(better).slice(0, 10)
   try { localStorage.setItem(STORE, JSON.stringify(all)) } catch { /* storage is optional */ }
   return { best: !before || better(own, before) < 0, before }
 }
 /** The figure a run is ranked by. */
-export const result = (run: Run, r: { time: number; score?: number }) => run === 'weave' ? `${(r.score ?? 0).toLocaleString('de-DE')} points` : run === 'life' ? `${((r.score ?? 0) / 1000).toFixed(1)} km` : clock(r.time)
+export const result = (run: Run, r: { time: number; score?: number }) => run === 'weave' ? `${(r.score ?? 0).toLocaleString('de-DE')} points` : run === 'life' ? `${((r.score ?? 0) / 1000).toFixed(1)} km` : run === 'endure' ? `${((r.score ?? 0) / 1000).toFixed(1)} km in ${clock(r.time)}` : clock(r.time)
 
 const table = (body: HTMLElement, rows: string[][], empty: string) => {
   if (!rows.length) { const tr = node('tr'), td = node('td', empty); td.colSpan = 5; tr.append(td); body.replaceChildren(tr); return }

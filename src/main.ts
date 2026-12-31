@@ -5,7 +5,7 @@ import { Online, type Lobby } from './client/online.ts'
 import { DEFAULT_KEYS } from './client/input.ts'
 import { garage, keepResult, keySettings, result, showTimes } from './client/panels.ts'
 import { carOf } from './shared/vehicle.ts'
-import { routeOf, ROUTES } from './shared/routes.ts'
+import { ENDURE, routeOf, ROUTES, scored } from './shared/routes.ts'
 import { endpoint } from './client/online.ts'
 import { $, clock, drawRoute } from './client/hud.ts'
 
@@ -113,8 +113,8 @@ async function main() {
   game.onPause = paused => { if (paused) sheet(online ? 'The race goes on' : 'Paused', online && !online.spectator ? 'Your car rolls on without you.' : '', [], 'Continue', () => game.pause()); else $('sheet').hidden = true }
   game.onOver = r => {
     // Points and distance count after a crash too; a time needs the finish.
-    const points = last === 'weave' || last === 'life', kept = last !== 'free' && (points || r.finished) ? keepResult(route.key, last, { ...r, car: game.spec.id }) : undefined
-    const title = last === 'weave' && r.finished ? 'Time is up' : r.finished ? 'Finished' : last === 'life' ? 'Run over' : 'Out of the race'
+    const points = scored(last), kept = last !== 'free' && (points || r.finished) ? keepResult(route.key, last, { ...r, car: game.spec.id }) : undefined
+    const title = r.finished && (last === 'weave' || last === 'endure' && r.time >= ENDURE) ? 'Time is up' : r.finished ? 'Finished' : last === 'life' ? 'Run over' : 'Out of the race'
     const text = !kept ? `${r.cause}. The car could not go on.` : !kept.before ? 'Your first result on this route.' : kept.best ? points ? `Your best result. Before: ${result(last, kept.before)}.` : `Your best time, ${(kept.before.time - r.time).toFixed(1)} s faster than before.` : `Your best is ${result(last, kept.before)}.`
     const extra: [string, string][] = last === 'weave' ? [['Points', r.score.toLocaleString('de-DE')], ['Close passes', String(r.passes)], ['Longest chain', `×${r.chain}`]] : []
     sheet(title, text, [...extra,
@@ -143,16 +143,18 @@ async function main() {
     const url = new URL(location.pathname, location.origin); url.searchParams.set('room', online.room.roomId); $<HTMLInputElement>('invite').value = url.href; $('lobby-code').textContent = `Code: ${online.room.roomId}`
     const run = $<HTMLSelectElement>('lobby-run'), traffic = $<HTMLSelectElement>('lobby-traffic')
     run.value = l.run; traffic.value = String(l.density); $<HTMLSelectElement>('lobby-light').value = l.light; $<HTMLSelectElement>('lobby-weather').value = l.weather
-    for (const id of LOBBY) $<HTMLSelectElement>(id).disabled = !hosting
+    for (const id of LOBBY) $<HTMLSelectElement>(id).disabled = !hosting || id === 'lobby-light' && l.run === 'night' || id === 'lobby-traffic' && l.run === 'trial'
+    const alone = l.run === 'convoy' && l.players.length < 2
     mainButton.textContent = hosting ? 'Start race' : own?.ready ? 'Not ready' : 'Ready'
-    mainButton.disabled = hosting && waiting > 0
-    say(hosting ? waiting ? `Waiting for ${waiting} ${waiting === 1 ? 'player' : 'players'} to be ready.` : l.players.length > 1 ? 'Everyone is ready.' : 'Send the invite link to your friends, or start alone.' : own?.ready || online.spectator ? 'Waiting for the host to start.' : '')
+    mainButton.disabled = hosting && (waiting > 0 || alone)
+    say(hosting ? waiting ? `Waiting for ${waiting} ${waiting === 1 ? 'player' : 'players'} to be ready.` : alone ? 'A convoy needs at least two cars. Send the invite link to your friends.' : l.players.length > 1 ? 'Everyone is ready.' : 'Send the invite link to your friends, or start alone.' : own?.ready || online.spectator ? 'Waiting for the host to start.' : '')
     mainButton.hidden = online.spectator
   }
   const results = (l: Lobby) => {
     if (!online) return
     const place = l.order.indexOf(online.index) + 1, own = l.players[online.index]
-    sheet(own?.finish ? `Place ${place} of ${l.players.length}` : own?.out ? 'Out of the race' : 'Race over', online.hosting ? '' : 'The host can open the lobby again.',
+    const drove = game.to - game.from, joint = l.players[0]?.points ?? 0
+    sheet(l.run === 'convoy' ? `${Math.round(Math.min(1, joint / drove) * 100)} % together` : own?.finish ? `Place ${place} of ${l.players.length}` : own?.out ? 'Out of the race' : 'Race over', `${l.run === 'convoy' ? `${(joint / 1000).toFixed(1)} of ${(drove / 1000).toFixed(1)} km as a convoy. ` : ''}${online.hosting ? '' : 'The host can open the lobby again.'}`,
       l.order.map((i, n) => { const p = l.players[i]; return [`${n + 1}. ${p.name}`, l.run === 'weave' ? `${p.points.toLocaleString('de-DE')} points` : l.run === 'life' ? `${p.out ? 'Out' : p.left ? 'Left' : 'Last on the road'}, km ${(p.s / 1000).toFixed(1)}` : p.finish ? clock(p.finish) : `${p.left ? 'Left' : p.out ? 'Out' : 'Not finished'}, km ${(p.s / 1000).toFixed(1)}`] as [string, string] }),
       'Back to the lobby', () => online?.send('again'))
     $<HTMLButtonElement>('sheet-main').hidden = !online.hosting

@@ -73,6 +73,7 @@ export class Traffic {
 
   /** Fills the area around the first positions before a race starts. Nothing is placed near the grid. */
   populate(s: number, clearZone = 90) {
+    if (!this.density) return
     for (const dir of [1, -1] as const) {
       for (let at = s - this.behind; at < s + this.ahead; at += 1000 / this.density / Math.max(2, this.road.lanes(at)) * (0.6 + this.rand() * 0.8)) {
         if (at < 0 || at > this.road.length || dir === 1 && at > s - clearZone && at < s + clearZone) continue

@@ -1,7 +1,8 @@
 import { clamp, lerp, wrapAngle } from '../shared/math.ts'
 import { Driver } from '../shared/driver.ts'
+import { Track } from '../shared/ghost.ts'
 import { Weave, WEAVE } from '../shared/weave.ts'
-import { LIFE, span, type Run as Race } from '../shared/routes.ts'
+import { ENDURE, LIFE, lightOf, span, trafficOf, type Run as Race } from '../shared/routes.ts'
 import { bodyOf, type Hit } from '../shared/session.ts'
 import { Road } from '../shared/road.ts'
 import { Terrain } from '../shared/terrain.ts'
@@ -15,6 +16,7 @@ import { Ground, weather } from './ground.ts'
 import { Rain } from './rain.ts'
 import { HeroCar, PAINTS, poseOf, type Pose } from './heroCar.ts'
 import { Hud } from './hud.ts'
+import { ghosts } from './panels.ts'
 import { Input, type Bindable } from './input.ts'
 import type { Lobby, Online } from './online.ts'
 import { Rivals } from './rivals.ts'
@@ -65,8 +67,8 @@ export class Game {
   private time = 0
   private clock = 0
   private count = 0
-  private from = 0
-  private to = 1
+  from = 0
+  to = 1
   private run: Run = 'free'
   private top = 0
   private hits = 0
@@ -153,24 +155,59 @@ export class Game {
   }
   private turn = 0
 
+  private density = 13
+  /** The best earlier time trial, shown as a see-through car. */
+  private ghost?: { hero: HeroCar; spec: CarSpec; time: number; track: Track; turned: number }
+  private track?: Track
+  private paint: Settings['paint'] = 'carmine'
+  private async callGhost() {
+    const kept = ghosts.read(this.road.data.key), old = this.ghost, spec = carOf(kept?.car)
+    old?.hero.setVisible(false)
+    if (!kept) { this.ghost = undefined; return }
+    const run = this.track, hero = old?.spec === spec ? old.hero : await HeroCar.create(this.stage, spec, PAINTS.silver, false, true)
+    hero.setPaint(PAINTS[kept.paint as Settings['paint']] ?? PAINTS.silver); hero.setInterior(false); hero.setVisible(false)
+    if (this.track === run) this.ghost = { hero, spec, time: kept.time, track: kept.track, turned: 0 }
+  }
+  private moveGhost(dt: number) {
+    const g = this.ghost, m = g && this.run === 'trial' && !this.online && this.phase !== 'menu' ? g.track.at(this.clock) : undefined
+    if (!g) return
+    g.hero.setVisible(!!m && this.clock < g.time + 0.5)
+    if (!m) return
+    g.turned = (g.turned + m.speed / g.spec.radius * dt) % (Math.PI * 200)
+    const sin = Math.sin(m.yaw), cos = Math.cos(m.yaw), wheels = [0, 1, 2, 3].map(i => {
+      const x = (i % 2 ? 1 : -1) * g.spec.track / 2, z = (i < 2 ? 1 : -1) * g.spec.wheelbase / 2
+      return { angle: g.turned, ground: this.terrain.surface(m.x + cos * x + sin * z, m.z - sin * x + cos * z, m.s).y }
+    })
+    g.hero.update({ x: m.x, y: m.y, z: m.z, yaw: m.yaw, pitch: m.pitch, roll: m.roll, steer: m.steer, wheels, brake: 0, rpm: 0, gear: 1, speed: m.speed }, 0)
+  }
+  /** Seconds behind the ghost at the same place, negative when ahead of it. */
+  private get gap() {
+    if (this.run !== 'trial' || this.online || !this.ghost || this.phase === 'countdown') return undefined
+    const then = this.ghost.track.timeAt(this.v.s)
+    return then === undefined ? undefined : this.clock - then
+  }
+
   apply(s: Settings) {
     this.choose(s)
     this.wanted = { sky: s.sky, weather: s.weather }
-    if (!this.online || this.phase === 'menu') this.setConditions(s.sky, s.weather)
+    this.paint = s.paint
+    if (!this.online || this.phase === 'menu') this.setConditions(this.phase === 'menu' ? s.sky : lightOf(this.run, s.sky), s.weather)
     // In an online race the server uses the help chosen in the lobby until the race is over.
     if (!this.online || this.phase === 'menu') Object.assign(this.assists, { steering: s.steering, automatic: s.automatic, abs: s.abs, tc: s.tc, esc: s.esc })
     this.input.bind(s.keys)
     this.audio.volume = s.volume
     this.parts.hero.setPaint(PAINTS[s.paint])
-    this.traffic.density = this.stage.spec.traffic * s.traffic
+    this.density = this.stage.spec.traffic * s.traffic; this.traffic.density = this.phase === 'menu' ? this.density : trafficOf(this.run, this.density)
   }
 
   start(run: Run, at?: number) {
     const [from, to] = span(this.road, run === 'free' ? 'full' : run)
     this.run = run; this.from = at ?? from; this.to = to
+    this.setConditions(lightOf(run, this.wanted.sky), this.wanted.weather)
+    this.track = run === 'trial' ? new Track() : undefined; void this.callGhost().catch(error => console.warn('The ghost could not be loaded.', error))
     this.v = createVehicle(this.spec, this.terrain, this.from, this.road.laneCentre(Math.round(this.road.lanes(this.from)) - 1))
     this.v.damage = noDamage()
-    this.traffic = new Traffic(this.road, Math.floor(Math.random() * 1e6), this.traffic.density); this.traffic.pace = WEATHER[this.conditions.weather].pace
+    this.traffic = new Traffic(this.road, Math.floor(Math.random() * 1e6), trafficOf(run, this.density)); this.traffic.pace = WEATHER[this.conditions.weather].pace
     this.traffic.populate(this.from, 110)
     this.before = this.now = poseOf(this.v, 0)
     this.clock = 0; this.top = 0; this.hits = 0; this.overAt = 0; this.started = this.from; this.carry = 0
@@ -180,7 +217,10 @@ export class Game {
     this.input.active = true
   }
 
-  toMenu() { this.phase = 'menu'; this.parts.hero.wear.repair(); this.input.active = false; this.rig.reset(); this.hud.count('') }
+  toMenu() {
+    this.traffic.density = this.density; this.ghost?.hero.setVisible(false); if (!this.online) this.setConditions(this.wanted.sky, this.wanted.weather)
+    this.phase = 'menu'; this.parts.hero.wear.repair(); this.input.active = false; this.rig.reset(); this.hud.count('')
+  }
 
   pause() {
     // An online race goes on; only the own controls rest while the menu is open.
@@ -226,8 +266,8 @@ export class Game {
   private points = 0
   /** Points shown on the display. Online the server counts, alone this browser does. */
   private score(): { points: number; chain: number } | undefined {
-    if (this.run !== 'weave') return undefined
     const { online } = this
+    if (this.run !== 'weave' && !(this.run === 'convoy' && online)) return undefined
     if (!online) return this.weave
     return this.watching >= 0 ? online.others.get(this.watching) : online
   }
@@ -388,6 +428,8 @@ export class Game {
         this.weave.step({ s: v.s, d: v.d, speed, length: this.spec.length, width: this.spec.width }, this.traffic, TICK)
         if (this.clock >= WEAVE.time) return this.finish(true, '')
       }
+      if (!v.eliminated) this.track?.record(this.clock, { s: v.s, x: v.x, y: v.y, z: v.z, yaw: v.yaw, pitch: v.pitch, roll: v.roll, speed, steer: v.steer })
+      if (this.run === 'endure' && this.clock >= ENDURE && !v.eliminated) return this.finish(true, '')
       if (this.run !== 'free' && v.s >= this.to && !v.eliminated) this.finish(true, '')
       else if (this.overAt && this.time > this.overAt) this.finish(false, this.run === 'life' ? 'Contact' : 'Heavy crash')
     }
@@ -395,7 +437,9 @@ export class Game {
 
   private finish(finished: boolean, cause: string) {
     this.phase = 'over'; this.input.active = false
-    this.onOver({ score: this.run === 'weave' ? this.weave.points : Math.round(Math.max(0, this.v.s - this.started)), passes: this.weave.close, chain: this.weave.best, finished, time: this.clock, distance: Math.max(0, this.v.s - this.started), top: this.top, hits: this.hits, cause })
+    // Only a drive over the whole distance can become the ghost.
+    if (finished && this.track && this.from === span(this.road, 'trial')[0] && !(this.ghost && this.ghost.time <= this.clock)) ghosts.keep(this.road.data.key, this.clock, this.spec.id, this.paint, this.track)
+    this.onOver({ score: this.run === 'weave' ? this.weave.points : Math.round(clamp(this.v.s, this.started, this.to) - this.started), passes: this.weave.close, chain: this.weave.best, finished, time: this.clock, distance: Math.max(0, this.v.s - this.started), top: this.top, hits: this.hits, cause })
   }
 
   private readonly driver = new Driver()
@@ -427,7 +471,7 @@ export class Game {
     // Everything below follows the car that is shown: the own one, or another player's.
     const watched = this.watching >= 0 ? this.rivals.pose(this.watching) : undefined, p = watched ?? own, spec = watched && this.rivals.spec(this.watching) || this.spec
     stage.recentre(p.x, p.z)
-    parts.hero.update(own, performance.now())
+    parts.hero.update(own, performance.now()); this.moveGhost(live ? dt : 0)
     parts.hero.setInside(inside && !watched && this.phase !== 'menu')
     this.input.drag.stay = this.watching >= 0
     Object.assign(this.rig, { lookX: this.input.look.x + this.debugLook, lookY: this.input.look.y, behind: this.input.look.behind })
@@ -449,7 +493,7 @@ export class Game {
     const n = this.busy ? 6 : 1
     const a = parts.roadMesh.update(at, n), b = parts.tiles.update(eye.x, eye.z, n * 2), c = parts.side.update(at, n), d = parts.trees.update(eye.x, eye.z, this.rig.heading, n * 2)
     this.busy = a || b || c || d
-    if (this.phase !== 'menu') this.hud.tally(this.run, this.score(), WEAVE.time - this.clock)
+    if (this.phase !== 'menu') this.hud.tally(this.run, this.score(), this.run === 'weave' ? WEAVE.time - this.clock : this.run === 'endure' ? ENDURE - this.clock : undefined, this.gap)
     if (this.phase !== 'menu') this.hud.update(spec, this.road, { speed: p.speed, rpm: p.rpm, gear: p.gear, s: at, damage: seen?.damage ?? this.v.damage, out: seen?.out ?? this.v.eliminated }, this.clock, this.started, this.to, this.run !== 'free', this.online ? [...this.online.others.values()].filter(o => !o.left && o.index !== this.watching) : [])
     if (this.online && this.phase !== 'menu') this.rank(this.online)
     this.sound(p, inside, live)

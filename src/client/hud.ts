@@ -41,8 +41,11 @@ export class Hud {
   private last = 0
   private goal = ''
   /** Points and multiplier of a weaving run; other runs hide them. Every close pass is shown for a moment. */
-  tally(run: string, score: { points: number; chain: number } | undefined, left: number) {
-    this.goal = run === 'weave' ? clock(Math.max(0, left)) : ''
+  tally(run: string, score: { points: number; chain: number } | undefined, left: number | undefined, gap?: number) {
+    this.goal = left === undefined ? '' : clock(Math.max(0, left))
+    $('score').classList.toggle('ahead', gap !== undefined && gap < 0)
+    if (gap !== undefined) { $('score').hidden = false; this.text('points', `${gap < 0 ? '−' : '+'}${Math.abs(gap).toFixed(1)} s`); this.text('chain', ''); return }
+    if (run === 'convoy' && score) { $('score').hidden = false; this.text('points', `${(score.points / 1000).toFixed(1)} km`); this.text('chain', score.chain > 1 ? 'together' : 'apart'); return }
     if (!score) { if (!$('score').hidden) $('score').hidden = true; this.last = 0; return }
     $('score').hidden = false
     this.text('points', score.points.toLocaleString('de-DE')); this.text('chain', score.chain > 1 ? `×${score.chain}` : '')

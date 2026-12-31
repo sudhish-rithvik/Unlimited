@@ -54,13 +54,16 @@ g_metal = 0.0;
 `,
 }
 
-type Part = { mesh: Mesh; to: Matrix; back: Matrix; rest: Float32Array; at: Float32Array; harm: Float32Array }
+type Part = { mesh: Mesh; to: Matrix; back: Matrix; rest: Float32Array; at: Float32Array; harm: Float32Array; plate: boolean }
+/** Space taken by a number plate, in the car's frame. */
+type Plate = { x: [number, number]; y: [number, number]; z: [number, number] }
 const wave = (x: number, y: number, z: number) => Math.sin(x * 17 + z * 9) * Math.sin(y * 21 + x * 5) * 0.6 + Math.sin(z * 31 - y * 13) * Math.sin(x * 27) * 0.4
 
 /** Bends the car's panels where they are hit and keeps the marks until the car is repaired. */
 export class Wear {
   private readonly parts: Part[] = []
   private readonly half: { x: number; z: number }
+  private readonly plates: Plate[] = []
   private readonly crack = { x: 0, z: 0, size: 0 }
   private touched = false
   private static readonly dressed = new WeakSet<PBRMaterial>()
@@ -75,8 +78,16 @@ export class Wear {
       mesh.makeGeometryUnique()
       const rest = new Float32Array(source), harm = new Float32Array(rest.length / 3), to = mesh.computeWorldMatrix(true).multiply(inverse)
       mesh.setVerticesData('position', new Float32Array(rest), true); mesh.setVerticesData('a_harm', harm, true, 1)
-      this.parts.push({ mesh, to, back: Matrix.Invert(to), rest, at: new Float32Array(rest), harm })
+      this.parts.push({ mesh, to, back: Matrix.Invert(to), rest, at: new Float32Array(rest), harm, plate: /^(Plate|Blue|Gap)$/.test(mesh.material?.name ?? '') })
       const material = mesh.material
+      if (material?.name === 'Plate') for (const end of [-1, 1]) {
+        const box: Plate = { x: [9, -9], y: [9, -9], z: [9, -9] }, o = new Vector3()
+        for (let i = 0; i < rest.length; i += 3) {
+          Vector3.TransformCoordinatesFromFloatsToRef(rest[i], rest[i + 1], rest[i + 2], to, o)
+          if (o.z * end > 0) for (const k of ['x', 'y', 'z'] as const) { box[k][0] = Math.min(box[k][0], o[k] - 0.012); box[k][1] = Math.max(box[k][1], o[k] + 0.012) }
+        }
+        if (box.x[0] < box.x[1]) this.plates.push(box)
+      }
       if (!(material instanceof PBRMaterial) || Wear.dressed.has(material)) continue
       Wear.dressed.add(material)
       if (material.name === 'Glass') new Surface(material, 'cracked', GLASS, {}, ub => ub.updateFloat4('u_crack', this.crack.x, this.crack.z, this.crack.size, 0))
@@ -92,19 +103,32 @@ export class Wear {
     const ix = end ? -px / half.x * 0.25 : -Math.sign(px), iz = end ? -Math.sign(pz) : 0
     const wide = 0.4 + deep * 2.2, mark = clamp(0.22 + strength / 9, 0, 1), limit = end ? 0.5 : 0.24, q = new Vector3(), o = new Vector3()
     this.touched = true
+    /** How much a point of the bodywork gives way: share of the full dent, way inwards and way up. */
+    const bend = (x: number, y: number, z: number) => {
+      // An end-on hit reaches across the whole nose or tail; a side hit stays local.
+      const far = Math.hypot((x - px) * (end ? 0.6 : 1), (y - py) * 0.75, z - pz) / wide
+      if (far >= 1) return
+      const fall = 1 - smoothstep(0, 1, far)
+      return { fall, push: deep * fall * (0.85 + wave(x, y, z) * 0.5), buckle: wave(z, x, y) * deep * fall * 0.16 }
+    }
+    // A number plate stays in one piece and rests on the highest points of the dent below it.
+    const plates = this.plates.map(({ x, y, z }) => {
+      let push = Infinity, fall = 0
+      for (let i = 0; i <= 12; i++) for (let j = 0; j <= 4; j++) { const b = bend(x[0] + (x[1] - x[0]) * i / 12, y[0] + (y[1] - y[0]) * j / 4, (z[0] + z[1]) / 2); push = Math.min(push, b?.push ?? 0); fall = Math.max(fall, b?.fall ?? 0) }
+      return { x, y, z, moved: { fall, push, buckle: 0 } }
+    })
     for (const p of this.parts) {
       let changed = false
       for (let i = 0; i < p.harm.length; i++) {
         Vector3.TransformCoordinatesFromFloatsToRef(p.rest[i * 3], p.rest[i * 3 + 1], p.rest[i * 3 + 2], p.to, o)
-        // An end-on hit reaches across the whole nose or tail; a side hit stays local.
-        const far = Math.hypot((o.x - px) * (end ? 0.6 : 1), (o.y - py) * 0.75, o.z - pz) / wide
-        if (far >= 1) continue
+        const plate = p.plate ? plates.find(k => o.x > k.x[0] && o.x < k.x[1] && o.y > k.y[0] && o.y < k.y[1] && o.z > k.z[0] && o.z < k.z[1]) : undefined
+        const b = plate ? plate.moved.fall ? plate.moved : undefined : bend(o.x, o.y, o.z)
+        if (!b) continue
         Vector3.TransformCoordinatesFromFloatsToRef(p.at[i * 3], p.at[i * 3 + 1], p.at[i * 3 + 2], p.to, q)
-        const fall = 1 - smoothstep(0, 1, far), push = deep * fall * (0.85 + wave(o.x, o.y, o.z) * 0.5), buckle = wave(o.z, o.x, o.y) * deep * fall * 0.16
-        q.x += ix * push; q.z += iz * push; q.y += buckle
+        q.x += ix * b.push; q.z += iz * b.push; q.y += b.buckle
         const moved = Vector3.Distance(q, o)
         if (moved > limit) q.subtractInPlace(o).scaleInPlace(limit / moved).addInPlace(o)
-        p.harm[i] = Math.min(1, p.harm[i] + mark * fall)
+        p.harm[i] = Math.min(1, p.harm[i] + mark * b.fall)
         Vector3.TransformCoordinatesToRef(q, p.back, q)
         p.at[i * 3] = q.x; p.at[i * 3 + 1] = q.y; p.at[i * 3 + 2] = q.z
         changed = true
