@@ -79,3 +79,7 @@ Frame time on High, 1920 × 1080, uncapped, by day at km 9, old and new version 
 | Now, slowest 5 % from | 16.3 ms | 17.0 ms |
 
 One run each of the new version just before: Low 6.3 ms, Medium 8.5 ms, High 12.5 ms, Ultra 15.6 ms. Other programs were running, so compare only numbers taken in turns.
+
+Late frames: 30 seconds of driving on High at 1920 × 1080 and 60 Hz gave 1801 frames, of which 7 took longer than 20 ms; the longest took 23 ms. The game's own work took 4.7 ms in the median and 9.6 ms or more in the slowest 5 %. Building terrain took up to 6.7 ms in one frame, so at most one tile is now built per frame.
+
+Long drive: the production build, twice along the whole of Hamburg to München in jumps of 12 km with changing light. Memory at the same place was 83 MB at first, then 102 and 110 MB. No errors. Materials, textures and shadow casters stayed the same. Hidden terrain tiles are kept for ten seconds and then removed.

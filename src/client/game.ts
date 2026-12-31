@@ -501,7 +501,7 @@ export class Game {
     const seen = watched ? this.online!.others.get(this.watching) : undefined, at = seen?.s ?? this.v.s
     // Build at most a little scenery per frame; more while nothing has been shown yet.
     const n = this.busy ? 6 : 1
-    const a = parts.roadMesh.update(at, n), b = parts.tiles.update(eye.x, eye.z, n * 2), c = parts.side.update(at, n), d = parts.trees.update(eye.x, eye.z, this.rig.heading, n * 2), h = parts.houses.update(eye.x, eye.z, n)
+    const a = parts.roadMesh.update(at, n), b = parts.tiles.update(eye.x, eye.z, n), c = parts.side.update(at, n), d = parts.trees.update(eye.x, eye.z, this.rig.heading, n * 2), h = parts.houses.update(eye.x, eye.z, n)
     this.busy = a || b || c || d || h
     if (this.phase !== 'menu') this.hud.tally(this.run, this.score(), this.run === 'weave' ? WEAVE.time - this.clock : this.run === 'endure' ? ENDURE - this.clock : undefined, this.gap)
     if (this.phase !== 'menu') this.hud.update(spec, this.road, { speed: p.speed, rpm: p.rpm, gear: p.gear, s: at, damage: seen?.damage ?? this.v.damage, out: seen?.out ?? this.v.eliminated }, this.clock, this.started, this.to, this.run !== 'free', this.online ? [...this.online.others.values()].filter(o => !o.left && o.index !== this.watching) : [])

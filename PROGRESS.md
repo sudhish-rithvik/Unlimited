@@ -15,6 +15,7 @@ Last updated 31 December 2026.
 - Phase 13, second part: Frankfurt to München, and five more cars to choose, alone and online.
 - Phase 13, third part: time trial with a ghost, night race, endurance, convoy, Berlin to Hamburg and Berlin to München.
 - Phase 13, last part: Hamburg to München. Tunnels with lamps and echo, buildings, exit roads and light that changes during a drive.
+- Phase 14: the scene is drawn once instead of twice per frame, shadow zones only draw what reaches into them, and terrain is built in smaller steps.
 - Visual effects across the game: colour grading, bloom per light, depth of field while a car is shown, tinted glass with rain drops, brighter lamps, flying pieces and earth, metallic paint, rounded edges on roadside and traffic parts.
 - Parts of later phases that the slice needed: collisions, damage and elimination, menu and HUD, engine and road sound, automatic resolution.
 
@@ -24,7 +25,7 @@ Last updated 31 December 2026.
 
 ## Pending
 
-Optimisation and release checks. Weather is chosen before a drive and does not change by itself during one.
+Release checks. Weather is chosen before a drive and does not change by itself during one.
 
 ## Known problems
 
@@ -57,5 +58,4 @@ None.
 
 ## Next
 
-- Phase 14, optimisation: fewer draw calls and less work for each of them. The processor waits on these more than the graphics chip does.
-- Phase 15, final checks.
+- Phase 15, final checks: production build and a long drive are done. Still open: races over the real internet, other computers and browsers, and listening to all sounds by ear.
