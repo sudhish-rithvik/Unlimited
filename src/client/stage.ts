@@ -41,7 +41,7 @@ import { Surface, type SurfaceCode } from './shader.ts'
 
 export type Quality = 'low' | 'medium' | 'high' | 'ultra'
 export type QualitySpec = {
-  scale: number; msaa: number; shadowSize: number; cascades: number; shadowRange: number; ssao: boolean
+  scale: number; msaa: number; clearWindows: boolean; shadowSize: number; cascades: number; shadowRange: number; ssao: boolean
   /** Depth of field around a car that is shown: 0 off, 1 to 3 finer. */
   focus: number
   /** Softness of shadow edges, 0 to 2. Edges that widen with distance cost 28 ms a frame here, so they are not used. */
@@ -49,10 +49,10 @@ export type QualitySpec = {
   view: number; trees: number; treeDensity: number; nearTrees: number; grass: number; traffic: number; anisotropy: number
 }
 export const QUALITY: Record<Quality, QualitySpec> = {
-  low: { scale: 0.7, msaa: 1, shadowSize: 1024, cascades: 2, shadowRange: 110, ssao: false, focus: 0, soft: 0, view: 5000, trees: 520, treeDensity: 0.5, nearTrees: 45, grass: 0, traffic: 7, anisotropy: 2 },
-  medium: { scale: 0.85, msaa: 1, shadowSize: 1536, cascades: 3, shadowRange: 170, ssao: false, focus: 1, soft: 1, view: 6500, trees: 760, treeDensity: 0.75, nearTrees: 60, grass: 22, traffic: 10, anisotropy: 4 },
-  high: { scale: 1, msaa: 4, shadowSize: 2048, cascades: 3, shadowRange: 240, ssao: false, focus: 2, soft: 2, view: 8000, trees: 1000, treeDensity: 1, nearTrees: 90, grass: 40, traffic: 13, anisotropy: 8 },
-  ultra: { scale: 1, msaa: 4, shadowSize: 2048, cascades: 4, shadowRange: 380, ssao: true, focus: 3, soft: 2, view: 9000, trees: 1400, treeDensity: 1.15, nearTrees: 130, grass: 60, traffic: 16, anisotropy: 16 },
+  low: { scale: 0.7, msaa: 1, clearWindows: false, shadowSize: 1024, cascades: 2, shadowRange: 110, ssao: false, focus: 0, soft: 0, view: 5000, trees: 520, treeDensity: 0.5, nearTrees: 45, grass: 0, traffic: 7, anisotropy: 2 },
+  medium: { scale: 0.85, msaa: 1, clearWindows: true, shadowSize: 1536, cascades: 3, shadowRange: 170, ssao: false, focus: 1, soft: 1, view: 6500, trees: 760, treeDensity: 0.75, nearTrees: 60, grass: 22, traffic: 10, anisotropy: 4 },
+  high: { scale: 1, msaa: 4, clearWindows: true, shadowSize: 2048, cascades: 3, shadowRange: 240, ssao: false, focus: 2, soft: 2, view: 8000, trees: 1000, treeDensity: 1, nearTrees: 90, grass: 40, traffic: 13, anisotropy: 8 },
+  ultra: { scale: 1, msaa: 4, clearWindows: true, shadowSize: 2048, cascades: 4, shadowRange: 380, ssao: true, focus: 3, soft: 2, view: 9000, trees: 1400, treeDensity: 1.15, nearTrees: 130, grass: 60, traffic: 16, anisotropy: 16 },
 }
 
 export type SkyName = Light

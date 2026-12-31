@@ -22,6 +22,27 @@ vec4 drops(vec2 p, float share, float time) {
 }
 `
 
+/** One wiper, turning about the origin: how much of its arm and blade covers a point (x), and how wet the glass is there since the blade last passed (y). */
+const WIPER = `
+vec2 wiper(vec2 p, float phase, float reach) {
+  float full = 1.75;
+  float now = 0.05 + full * (0.5 - 0.5 * cos(phase * 6.28318));
+  vec2 way = vec2(-cos(now), sin(now));
+  float along = dot(p, way);
+  float across = p.x * way.y - p.y * way.x;
+  float soft = 0.0015 + 0.7 * length(vec2(length(dFdx(p)), length(dFdy(p))));
+  float blade = (1.0 - smoothstep(0.007, 0.007 + soft, abs(across))) * step(reach * 0.22, along) * step(along, reach);
+  float thin = mix(0.013, 0.006, clamp(along / reach, 0.0, 1.0));
+  float arm = (1.0 - smoothstep(thin, thin + soft, abs(across - 0.012 * (1.0 - along / reach)))) * step(0.0, along) * step(along, reach * 0.62);
+  float far = length(p);
+  float turn = (ATAN2(p.y, -p.x) - 0.05) / full;
+  float met = acos(clamp(1.0 - 2.0 * turn, -1.0, 1.0)) / 6.28318;
+  float since = min(fract(phase - met), fract(phase + met));
+  float swept = step(0.0, turn) * step(turn, 1.0) * step(reach * 0.22, far) * step(far, reach);
+  return vec2(max(blade, arm), mix(1.0, since * 0.45, swept));
+}
+`
+
 /** Crumpled panels: faceted light, chipped paint and scratches where `a_harm` says the panel was hit. */
 const PANEL: SurfaceCode = {
   keep: true,
@@ -61,9 +82,9 @@ const LAMP: SurfaceCode = {
  */
 const GLASS: SurfaceCode = {
   keep: true,
-  attributes: { a_harm: 'float' }, uniforms: { u_crack: 'vec4', u_pane: 'vec4', u_drop: 'vec4' }, varyings: { v_harm: 'float', v_place: 'vec3', v_turn: 'vec3' }, world: 'v_harm = a_harm; v_place = positionUpdated; v_turn = normalUpdated;\n',
+  attributes: { a_harm: 'float' }, uniforms: { u_crack: 'vec4', u_pane: 'vec4', u_drop: 'vec4', u_screen: 'vec4', u_wipe: 'vec4' }, varyings: { v_harm: 'float', v_place: 'vec3', v_turn: 'vec3' }, world: 'v_harm = a_harm; v_place = positionUpdated; v_turn = normalUpdated;\n',
   globals: { g_drop: 'vec4' },
-  functions: NOISE + DROPS,
+  functions: NOISE + DROPS + WIPER,
   surface: `
 vec3 pa_v = normalize(EYE - WORLD);
 float pa_c = abs(dot(pa_v, normalW));
@@ -72,13 +93,21 @@ vec3 pa_t = pow(vec3(0.86, 0.95, 0.9), vec3(pa_way * u_pane.x));
 alpha = 1.0 - dot(pa_t, vec3(0.3333)) * u_pane.y;
 surfaceAlbedo = vec3(0.004, 0.009, 0.007);
 g_drop = vec4(0.0);
+// The windscreen as a flat sheet: metres to the right as seen from the front, and up along the slope from its lower edge.
+vec2 wi_p = vec2(v_place.x, (u_screen.x - v_place.z) * u_screen.y);
+float wi_on = step(u_screen.z, v_place.z) * step(0.05, v_turn.z) * step(0.2, v_turn.y);
+vec2 wi_a = wiper(wi_p - vec2(u_wipe.x, -0.05), u_wipe.z, u_wipe.w);
+vec2 wi_b = wiper(wi_p - vec2(u_wipe.y, -0.05), u_wipe.z, u_wipe.w);
+float wi_arm = max(wi_a.x, wi_b.x) * wi_on;
+float wi_wet = mix(1.0, min(wi_a.y, wi_b.y), wi_on);
 if (u_drop.x > 0.01) {
   float pa_side = step(0.75, abs(v_turn.x));
   vec2 pa_p = mix(vec2(v_place.x, v_place.z), vec2(v_place.z, v_place.y), pa_side);
-  g_drop = drops(pa_p * 34.0, u_drop.x * 0.6, u_drop.y);
-  vec4 pa_big = drops(pa_p * 15.0 + vec2(3.7, 1.3), u_drop.x * 0.34, u_drop.y);
+  g_drop = drops(pa_p * 34.0, u_drop.x * 0.6 * wi_wet, u_drop.y);
+  vec4 pa_big = drops(pa_p * 15.0 + vec2(3.7, 1.3), u_drop.x * 0.34 * wi_wet, u_drop.y);
   g_drop = mix(g_drop, pa_big, step(g_drop.w, pa_big.w));
 }
+g_drop = g_drop * vec4(1.0, 1.0, 1.0, 1.0 - wi_arm);
 alpha = max(alpha, g_drop.w * u_drop.z);
 vec2 cr_p = v_place.xz - u_crack.xy;
 float cr_r = length(cr_p);
@@ -92,7 +121,9 @@ float cr_ring = (1.0 - smoothstep(0.02, 0.06, abs(fract(cr_q) - 0.5))) * (1.0 - 
 float cr_c = max(cr_ray, cr_ring) * step(0.01, u_crack.z);
 surfaceAlbedo = mix(surfaceAlbedo, vec3(0.75), cr_c);
 alpha = max(alpha, cr_c * 0.6);
-g_worn = cr_c;
+surfaceAlbedo = mix(surfaceAlbedo, vec3(0.012), wi_arm);
+alpha = max(alpha, wi_arm);
+g_worn = max(cr_c, wi_arm);
 g_rough = 0.6;
 g_metal = 0.0;
 `,
@@ -103,7 +134,14 @@ finalColor = vec4(mix(finalColor.rgb, pa_up, g_drop.w * 0.8 * min(1.0, 0.2 + u_p
 }
 
 /** Shared by all windows: brightness of the sky seen through drops, and how many drops there are (0 to 1). */
-export const sheen = { light: 1, rain: 0 }
+export const sheen = { light: 1, rain: 0, turn: 0 }
+/** Seconds for the wipers to go up and back. */
+const STROKE = 1.35
+/** Moves the wipers while there is water on the glass, and brings them back to rest afterwards. */
+export function wipe(dt: number) {
+  const next = sheen.turn + dt / STROKE
+  sheen.turn = sheen.rain > 0.05 ? next % 1 : sheen.turn && next < 1 ? next : 0
+}
 
 type Part = { mesh: Mesh; to: Matrix; back: Matrix; rest: Float32Array; at: Float32Array; harm: Float32Array; plate: boolean }
 /** Space taken by a number plate, in the car's frame. */
@@ -117,6 +155,8 @@ export class Wear {
   private readonly plates: Plate[] = []
   private readonly crack = { x: 0, z: 0, size: 0 }
   /** Tint and clearness of the windows; from the seats they are almost clear. */
+  /** Windscreen: lower edge, length along the slope per metre of depth, upper edge, and the reach of the wipers. */
+  private readonly screen = { from: 0, slope: 1, to: 9, reach: 0.5, wide: 0.6 }
   readonly pane = { tint: 2.2, clear: 0.72, inside: false }
   private touched = false
   private static readonly dressed = new WeakSet<PBRMaterial>()
@@ -133,6 +173,7 @@ export class Wear {
       mesh.setVerticesData('position', new Float32Array(rest), true); mesh.setVerticesData('a_harm', harm, true, 1)
       this.parts.push({ mesh, to, back: Matrix.Invert(to), rest, at: new Float32Array(rest), harm, plate: /^(Plate|Blue|Gap)$/.test(mesh.material?.name ?? '') })
       const material = mesh.material
+      if (material?.name === 'Glass') this.measure(rest, mesh.getVerticesData('normal')!)
       if (material?.name === 'Plate') for (const end of [-1, 1]) {
         const box: Plate = { x: [9, -9], y: [9, -9], z: [9, -9] }, o = new Vector3()
         for (let i = 0; i < rest.length; i += 3) {
@@ -144,12 +185,25 @@ export class Wear {
       if (!(material instanceof PBRMaterial) || Wear.dressed.has(material)) continue
       Wear.dressed.add(material)
       if (material.name === 'Glass') new Surface(material, 'cracked', GLASS, {}, ub => {
-        const g = this.pane
+        const g = this.pane, w = this.screen
+        ub.updateFloat4('u_screen', w.from, w.slope, w.to, 0); ub.updateFloat4('u_wipe', w.wide * 0.72, 0.02, sheen.turn, w.reach)
         ub.updateFloat4('u_crack', this.crack.x, this.crack.z, this.crack.size, 0); ub.updateFloat4('u_pane', g.inside ? 0.5 : g.tint, g.inside ? 0.985 : g.clear, sheen.light, 0); ub.updateFloat4('u_drop', sheen.rain, performance.now() / 1000 % 1000, (g.inside ? 0.55 : 0.9) * (0.25 + 0.75 * Math.min(1, sheen.light * 2)), 0)
       })
       else if (/light$/.test(material.name)) new Surface(material, 'lamp', LAMP)
       else if (/^Paint/.test(material.name)) new Surface(material, 'panel', PANEL)
     }
+  }
+
+  /** Finds the windscreen along the middle of the car, and how wide it is halfway up. */
+  private measure(at: Float32Array, normal: ArrayLike<number>) {
+    const mid: [number, number][] = []
+    for (let i = 0; i < at.length; i += 3) if (Math.abs(at[i]) < 0.12 && normal[i + 1] > 0.2 && normal[i + 2] > 0.12) mid.push([at[i + 2], at[i + 1]])
+    if (mid.length < 3) return
+    mid.sort((a, b) => b[0] - a[0])
+    const [z0, y0] = mid[0], [z1, y1] = mid[mid.length - 1], long = Math.hypot(z0 - z1, y1 - y0)
+    let wide = 0
+    for (let i = 0; i < at.length; i += 3) if (Math.abs(at[i + 2] - (z0 + z1) / 2) < 0.12 && normal[i + 2] > 0.2) wide = Math.max(wide, Math.abs(at[i]))
+    Object.assign(this.screen, { from: z0, slope: long / (z0 - z1), to: z1, wide, reach: Math.min(long * 0.92, wide * 0.95, 0.68) })
   }
 
   /** `x` right and `z` forward of the car's centre; `strength` is the speed lost in the hit, in m/s. */
@@ -196,6 +250,9 @@ export class Wear {
       this.crack.size = Math.max(this.crack.size, clamp(strength / 14, 0.4, 1.3))
     }
   }
+
+  /** Where the wipers are in their stroke, 0 at rest. */
+  get wipers() { return sheen.turn }
 
   repair() {
     if (!this.touched) return

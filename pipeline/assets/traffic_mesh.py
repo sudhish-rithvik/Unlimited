@@ -158,7 +158,8 @@ def wheel(name, r, width, seg, dense):
         b = len(v); hub = .15 if spokes else .48
         for a in np.linspace(0, 2 * np.pi, 14, endpoint=False): v.append((.42 * width if spokes else .2 * width, hub * r * math.cos(a), hub * r * math.sin(a)))
         f.append(tuple(range(b, b + 14))[::-1]); col.append(.5)
-    o = obj(name, v, f); b = bmesh.new(); b.from_mesh(o.data)
+    # The faces above are listed clockwise as seen from outside.
+    o = obj(name, v, [q[::-1] for q in f]); b = bmesh.new(); b.from_mesh(o.data)
     b.to_mesh(o.data); b.free(); a = o.data.color_attributes.new("Color", "FLOAT_COLOR", "CORNER")
     for p in o.data.polygons:
         p.use_smooth = p.loop_total == 4 and col[p.index] < .1

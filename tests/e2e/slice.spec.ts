@@ -4,13 +4,13 @@ import { expect, test, type Page } from '@playwright/test'
 type Hook = { phase: string; autopilot: boolean; hits: number; clock: number; v: { s: number; d: number; yaw: number; vx: number; vz: number; eliminated: boolean; damage: { front: number } }; stage: { gpu: string }; parts: { hero: { wear: { parts: { harm: Float32Array }[] } } }; place(s: number, lane: number, speed?: number): void; start(run: string, at?: number): void; traffic: { cars: { s: number; d: number; v: number; desired: number; dir: number; lane: number; kind: string }[] } }
 declare global { interface Window { __game: Hook } }
 
-async function open(page: Page, query = '') {
+async function open(page: Page, query = '', quality = 'low') {
   const problems: string[] = []
   page.on('pageerror', e => problems.push(e.message))
   page.on('console', m => { if (m.type() === 'error' || /uncaptured|Unable to compile/i.test(m.text())) problems.push(m.text().slice(0, 300)) })
   page.on('response', r => { if (r.status() >= 400) problems.push(`${r.status()} ${r.url()}`) })
   page.on('request', r => { if (!/^(blob|data):|localhost/.test(r.url())) problems.push(`outside request: ${r.url()}`) })
-  await page.goto(`/?q=low${query}`)
+  await page.goto(`/?q=${quality}${query}`)
   await expect(page.locator('#loading')).toBeHidden({ timeout: 20_000 })
   return problems
 }
@@ -121,6 +121,15 @@ test('the scene is drawn once per frame', async ({ page }) => {
   const targets = await page.evaluate(() => (window as any).__game.stage.scene.textures.filter((t: any) => t.isRenderTarget).map((t: any) => t.name)) as string[]
   expect(targets).not.toContain('opaqueSceneTexture')
   expect(targets).toContain('sun_CSMShadowMap')
+})
+
+test('wipers move in rain, and vehicles nearby have see-through windows', async ({ page }) => {
+  const problems = await open(page, '&run=free&weather=rain', 'medium')
+  const g = <T>(code: string) => page.evaluate(`(g => ${code})(window.__game)`) as Promise<T>
+  await expect.poll(() => g('g.parts.hero.wear.wipers'), { timeout: 8_000 }).toBeGreaterThan(0)
+  await g(`{ g.place(9000, 1, 30); g.traffic.cars.length = 0; g.traffic.cars.push({ id: 1, kind: 'sedan', dir: 1, lane: 0, paint: 0, s: 9025, d: g.road.laneCentre(0), v: 30, accel: 0, desired: 30, signal: 0, drift: 0, patience: 1e9, headway: 1, brake: false }) }`)
+  await expect.poll(() => g('g.parts.view.batches.get("sedan_panes")?.mesh.thinInstanceCount'), { timeout: 5_000 }).toBe(1)
+  expect(problems).toEqual([])
 })
 
 test('a fast crash into a lorry ends the run', async ({ page }) => {

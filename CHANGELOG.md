@@ -1,5 +1,12 @@
 # Changelog
 
+## Wipers and see-through windows, 31 December 2026
+
+- Wipers sweep the windscreen in rain. Drops come back behind the blade, and the blades return to rest when the glass is dry.
+- Windows of vehicles within 85 m can be seen through from Medium up, with seats, a driver and sometimes a passenger inside. On Low and farther away they stay painted.
+- Traffic wheels were modelled inside out and drawn half transparent, which left ghostly tyres and broken spokes. Both are fixed.
+- Traffic headlights no longer light a patch inside the front wheel arch.
+
 ## Towns, tunnels, exits and changing light, 31 December 2026
 
 - Houses, blocks of flats, halls and churches stand where the land-cover data marks towns. Windows light up at night.

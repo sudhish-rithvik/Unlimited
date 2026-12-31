@@ -1,4 +1,4 @@
-import { sheen } from './wear.ts'
+import { sheen, wipe } from './wear.ts'
 import { clamp, lerp, wrapAngle } from '../shared/math.ts'
 import { Driver } from '../shared/driver.ts'
 import { Track } from '../shared/ghost.ts'
@@ -488,6 +488,7 @@ export class Game {
     stage.focus(shown ? Math.hypot(eye.x - p.x, eye.y - p.y, eye.z - p.z) - (this.rig.view === 'cinematic' ? 0 : spec.width / 2) : 0, this.rig.view === 'cinematic' ? 0.4 : 1.8)
     // The road takes a few seconds to get wet or dry; the grip follows the forecast at once.
     sheen.light = stage.haze; sheen.rain += clamp((this.conditions.weather === 'rain' ? 1 : 0) - sheen.rain, -dt * 0.2, dt * 0.5)
+    wipe(live ? dt : 0)
     weather.wet += clamp(WEATHER[this.conditions.weather].wet - weather.wet, -dt * 0.12, dt * 0.25)
     stage.drift(this.phase === 'menu' ? 0 : this.clock)
     const lit = stage.dark || roof

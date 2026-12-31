@@ -31,7 +31,7 @@ Release checks. Weather is chosen before a drive and does not change by itself d
 
 - Reflections have not been checked against the sun direction with a mirror sphere.
 - Parts never come off a car, and shadows of dented traffic keep their old outline.
-- Windows of traffic cars are painted, not see-through, and headlight covers are opaque.
+- Windows of traffic farther than 85 m, and all of them on Low, are painted. Headlight covers are opaque.
 - Shadow edges are equally soft everywhere; softening with distance costs 28 ms a frame.
 - Seen from a flat angle, the paint mirrors the bright sky too strongly.
 - All six cars have the same wheels. The five new cars have simpler cabins than the Isar 710.
@@ -41,7 +41,7 @@ Release checks. Weather is chosen before a drive and does not change by itself d
 - A spectator who joins late does not see dents from before.
 - Online, contact with other vehicles is felt after a short delay. Races over the real internet were not tested.
 - Leaves look flat close up.
-- Headlights light surfaces but cast no shadows, and wet roads do not mirror lamps. Drops on the windscreen are not wiped away, because there are no wipers.
+- Headlights light surfaces but cast no shadows, and wet roads do not mirror lamps.
 - Best times do not say which weather they were driven in.
 - Buildings stand in the real built-up areas, but their places and shapes are made up. Roofed sections below 150 m of real road, such as two on the A8, are left out. No birds or wind in trees.
 - While the light changes, the mirrored sky is swapped half-way, when the sun is dimmed.
