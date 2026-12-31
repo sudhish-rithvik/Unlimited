@@ -21,6 +21,9 @@ import type { Mesh } from '@babylonjs/core/Meshes/mesh'
 import type { AbstractMesh } from '@babylonjs/core/Meshes/abstractMesh'
 import { DefaultRenderingPipeline } from '@babylonjs/core/PostProcesses/RenderPipeline/Pipelines/defaultRenderingPipeline'
 import { SSAO2RenderingPipeline } from '@babylonjs/core/PostProcesses/RenderPipeline/Pipelines/ssao2RenderingPipeline'
+import '@babylonjs/core/Rendering/depthRendererSceneComponent'
+import { ColorCurves } from '@babylonjs/core/Materials/colorCurves'
+import { DepthOfFieldEffectBlurLevel } from '@babylonjs/core/PostProcesses/depthOfFieldEffect'
 import { ImageProcessingConfiguration } from '@babylonjs/core/Materials/imageProcessingConfiguration'
 import '@babylonjs/core/Rendering/prePassRendererSceneComponent'
 import '@babylonjs/core/Rendering/depthRendererSceneComponent'
@@ -36,13 +39,17 @@ import { Surface, type SurfaceCode } from './shader.ts'
 export type Quality = 'low' | 'medium' | 'high' | 'ultra'
 export type QualitySpec = {
   scale: number; msaa: number; shadowSize: number; cascades: number; shadowRange: number; ssao: boolean
+  /** Depth of field around a car that is shown: 0 off, 1 to 3 finer. */
+  focus: number
+  /** Softness of shadow edges, 0 to 2. Edges that widen with distance cost 28 ms a frame here, so they are not used. */
+  soft: number
   view: number; trees: number; treeDensity: number; nearTrees: number; grass: number; traffic: number; anisotropy: number
 }
 export const QUALITY: Record<Quality, QualitySpec> = {
-  low: { scale: 0.7, msaa: 1, shadowSize: 1024, cascades: 2, shadowRange: 110, ssao: false, view: 5000, trees: 520, treeDensity: 0.5, nearTrees: 45, grass: 0, traffic: 7, anisotropy: 2 },
-  medium: { scale: 0.85, msaa: 1, shadowSize: 1536, cascades: 3, shadowRange: 170, ssao: false, view: 6500, trees: 760, treeDensity: 0.75, nearTrees: 60, grass: 22, traffic: 10, anisotropy: 4 },
-  high: { scale: 1, msaa: 4, shadowSize: 2048, cascades: 3, shadowRange: 240, ssao: false, view: 8000, trees: 1000, treeDensity: 1, nearTrees: 90, grass: 40, traffic: 13, anisotropy: 8 },
-  ultra: { scale: 1, msaa: 4, shadowSize: 2048, cascades: 4, shadowRange: 380, ssao: true, view: 9000, trees: 1400, treeDensity: 1.15, nearTrees: 130, grass: 60, traffic: 16, anisotropy: 16 },
+  low: { scale: 0.7, msaa: 1, shadowSize: 1024, cascades: 2, shadowRange: 110, ssao: false, focus: 0, soft: 0, view: 5000, trees: 520, treeDensity: 0.5, nearTrees: 45, grass: 0, traffic: 7, anisotropy: 2 },
+  medium: { scale: 0.85, msaa: 1, shadowSize: 1536, cascades: 3, shadowRange: 170, ssao: false, focus: 1, soft: 1, view: 6500, trees: 760, treeDensity: 0.75, nearTrees: 60, grass: 22, traffic: 10, anisotropy: 4 },
+  high: { scale: 1, msaa: 4, shadowSize: 2048, cascades: 3, shadowRange: 240, ssao: false, focus: 2, soft: 2, view: 8000, trees: 1000, treeDensity: 1, nearTrees: 90, grass: 40, traffic: 13, anisotropy: 8 },
+  ultra: { scale: 1, msaa: 4, shadowSize: 2048, cascades: 4, shadowRange: 380, ssao: true, focus: 3, soft: 2, view: 9000, trees: 1400, treeDensity: 1.15, nearTrees: 130, grass: 60, traffic: 16, anisotropy: 16 },
 }
 
 export type SkyName = Light
@@ -54,13 +61,17 @@ type SkySpec = {
   sun: [number, number, number]; power: number; disk: number; ambient: number; exposure: number; density: number; gain: number; contrast: number
   /** Colour correction of the picture; takes the brown town glow out of the night sky. */
   tint?: [number, number, number]
+  /** Colour grading: hue and strength of the dark parts, hue and strength of the bright parts, saturation. */
+  grade: [number, number, number, number, number]
+  /** Bloom: brightness it starts at, and strength. */
+  bloom: [number, number]
 }
 export const SKIES: Record<SkyName, SkySpec> = {
-  day: { u: 0.5951, elevation: 47.86, azimuth: 150, sun: [1, 0.94, 0.84], power: 13, disk: 1, ambient: 1, exposure: 0.62, density: 0.000085, gain: 1, contrast: 1.16 },
-  evening: { u: 0.6002, elevation: 19.12, azimuth: 285, sun: [1, 0.78, 0.52], power: 13, disk: 1, ambient: 1, exposure: 0.56, density: 0.00011, gain: 1, contrast: 1.16 },
-  sunset: { u: 0.6046, elevation: 4, azimuth: 318, sun: [1, 0.5, 0.22], power: 7, disk: 1, ambient: 1, exposure: 0.62, density: 0.00013, gain: 1, contrast: 1.14 },
-  overcast: { u: 0.5819, elevation: 30, azimuth: 200, sun: [1, 0.98, 0.95], power: 0.9, disk: 0, ambient: 1.15, exposure: 0.95, density: 0.0002, gain: 1, contrast: 1.1 },
-  night: { u: 0.558, elevation: 50.32, azimuth: 160, sun: [0.6, 0.75, 1], power: 1.6, disk: 0.05, ambient: 1, exposure: 0.46, density: 0.00016, gain: 0.35, contrast: 1.12, tint: [0.42, 0.62, 1.05] },
+  day: { u: 0.5951, elevation: 47.86, azimuth: 150, sun: [1, 0.94, 0.84], power: 13, disk: 1, ambient: 1, exposure: 0.62, density: 0.000085, gain: 1, contrast: 1.16, grade: [215, 22, 42, 14, 12], bloom: [1.5, 0.2] },
+  evening: { u: 0.6002, elevation: 19.12, azimuth: 285, sun: [1, 0.66, 0.36], power: 16, disk: 1, ambient: 1, exposure: 0.56, density: 0.00011, gain: 1, contrast: 1.16, tint: [1, 0.87, 0.74], grade: [225, 18, 30, 34, 18], bloom: [1.9, 0.24] },
+  sunset: { u: 0.6046, elevation: 4, azimuth: 318, sun: [1, 0.5, 0.22], power: 7, disk: 1, ambient: 1, exposure: 0.62, density: 0.00013, gain: 1, contrast: 1.14, grade: [238, 30, 28, 34, 18], bloom: [1.6, 0.3] },
+  overcast: { u: 0.5819, elevation: 30, azimuth: 200, sun: [1, 0.98, 0.95], power: 0.9, disk: 0, ambient: 1.15, exposure: 0.95, density: 0.0002, gain: 1, contrast: 1.1, grade: [210, 18, 48, 6, 4], bloom: [1.4, 0.2] },
+  night: { u: 0.558, elevation: 50.32, azimuth: 160, sun: [0.6, 0.75, 1], power: 1.6, disk: 0.05, ambient: 1, exposure: 0.46, density: 0.00016, gain: 0.35, contrast: 1.12, tint: [0.42, 0.62, 1.05], grade: [222, 30, 40, 12, 6], bloom: [0.85, 0.34] },
 }
 
 const HORIZON = 128
@@ -252,6 +263,7 @@ export class Stage {
       this.horizon.wrapU = Texture.WRAP_ADDRESSMODE
     }
     const haze = mean.slice(0, 3).map(c => (c / 255) ** 2.2 * 9 * spec.gain)
+    this.haze = Math.max(...haze)
     this.buildSky(base + '.jpg', spec, turn, haze, mist)
     this.buildSun(spec)
     this.buildPost(spec)
@@ -260,6 +272,8 @@ export class Stage {
     for (const f of this.relit) f()
   }
 
+  /** Brightness of the sky just above the horizon. */
+  haze = 1
   private skyTexture?: Texture
   private buildSky(url: string, spec: SkySpec, turn: number, haze: number[], mist: number) {
     const { scene } = this
@@ -302,7 +316,7 @@ export class Stage {
       g.stabilizeCascades = true
       g.cascadeBlendPercentage = 0.08
       g.filter = ShadowGenerator.FILTER_PCF
-      g.filteringQuality = q.shadowSize >= 2048 ? ShadowGenerator.QUALITY_MEDIUM : ShadowGenerator.QUALITY_LOW
+      g.filteringQuality = [ShadowGenerator.QUALITY_LOW, ShadowGenerator.QUALITY_MEDIUM, ShadowGenerator.QUALITY_HIGH][q.soft]
       g.bias = 0.004; g.normalBias = 0.012
       g.depthClamp = true
       g.transparencyShadow = false
@@ -319,7 +333,9 @@ export class Stage {
       const p = this.pipeline = new DefaultRenderingPipeline('post', true, this.scene, [this.camera])
       p.samples = this.spec.msaa
       p.fxaaEnabled = this.spec.msaa === 1
-      p.bloomEnabled = true; p.bloomThreshold = 0.92; p.bloomWeight = 0.22; p.bloomKernel = 72; p.bloomScale = 0.5
+      p.bloomEnabled = true; p.bloomKernel = 72; p.bloomScale = 0.5
+      p.depthOfFieldBlurLevel = [DepthOfFieldEffectBlurLevel.Low, DepthOfFieldEffectBlurLevel.Low, DepthOfFieldEffectBlurLevel.Medium, DepthOfFieldEffectBlurLevel.High][this.spec.focus]
+      p.imageProcessing.colorCurves = new ColorCurves(); p.imageProcessing.colorCurvesEnabled = true
       p.imageProcessing.toneMappingEnabled = true
       p.imageProcessing.toneMappingType = ImageProcessingConfiguration.TONEMAPPING_ACES
       p.imageProcessing.vignetteEnabled = true; p.imageProcessing.vignetteWeight = 1.1; p.imageProcessing.vignetteColor = new Color4(0, 0, 0, 0)
@@ -330,6 +346,20 @@ export class Stage {
     }
     this.pipeline.imageProcessing.exposure = spec.exposure
     this.pipeline.imageProcessing.contrast = spec.contrast
+    this.pipeline.bloomThreshold = spec.bloom[0]; this.pipeline.bloomWeight = spec.bloom[1]
+    const c = this.pipeline.imageProcessing.colorCurves!, [dark, darkness, bright, brightness, colour] = spec.grade
+    c.shadowsHue = dark; c.shadowsDensity = darkness; c.highlightsHue = bright; c.highlightsDensity = brightness; c.globalSaturation = colour
+  }
+
+  /**
+   * Blurs what lies before and behind `distance` metres, as a camera with an open lens does; 0 switches it off.
+   * It draws the depth of the whole scene once more, so it is kept for moments when a car is shown and not raced.
+   */
+  focus(distance: number, stop = 1.2) {
+    const p = this.pipeline, on = distance > 0 && this.spec.focus > 0
+    if (!p) return
+    if (on) { const f = p.depthOfField; f.focalLength = 50; f.fStop = stop; f.focusDistance = distance * 1000 }
+    if (p.depthOfFieldEnabled !== on) { p.depthOfFieldEnabled = on; if (!on) this.scene.disableDepthRenderer(this.camera) }
   }
 
   /** Gives a material distance haze and the shared environment. */

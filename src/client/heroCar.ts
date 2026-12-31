@@ -30,6 +30,8 @@ export class HeroCar {
   private readonly spec: CarSpec
   private readonly dash?: DynamicTexture
   private glass?: PBRMaterial
+  /** Surfaces of the cabin; at night the instruments and the ambient lamps light them a little. */
+  private trim: PBRMaterial[] = []
   private dashAt = 0
   private readonly paints: [PBRMaterial, number][] = []
   private readonly inner: AbstractMesh[]
@@ -85,12 +87,13 @@ export class HeroCar {
         material.albedoTexture = null
         this.paints.push([material, name.startsWith('Paint 1') ? 1 : 0.55])
         material.metallicTexture = null
-        material.metallic = 0.55; material.roughness = 0.36
-        material.clearCoat.isEnabled = true; material.clearCoat.intensity = 0.75; material.clearCoat.roughness = 0.035
+        material.metallic = 0.6; material.roughness = 0.4
+        // Lacquer over a coat with metal flakes, see the panel shader.
+        material.clearCoat.isEnabled = true; material.clearCoat.intensity = 1; material.clearCoat.roughness = 0.02; material.clearCoat.indexOfRefraction = 1.55
       } else if (name === 'Glass') {
         material.subSurface.isRefractionEnabled = false; material.subSurface.isTranslucencyEnabled = false
         material.albedoColor = new Color3(0.012, 0.014, 0.015); material.metallic = 0; material.roughness = 0.03
-        material.alpha = cockpit ? 0.24 : 0.5; material.transparencyMode = PBRMaterial.PBRMATERIAL_ALPHABLEND
+        material.alpha = 0.99; material.transparencyMode = PBRMaterial.PBRMATERIAL_ALPHABLEND
         material.backFaceCulling = true; this.glass = material
       } else if (name === 'Brakelight') this.lamps[0] = material
       else if (name === 'Headlight') { this.lamps[1] = material; material.emissiveIntensity = 1.4 }
@@ -100,6 +103,7 @@ export class HeroCar {
         material.emissiveTexture = this.dash; material.emissiveColor = Color3.White(); material.emissiveIntensity = 1.6
       }
     }
+    this.trim = [...new Set(gltf.getChildMeshes().map(m => m.material))].filter((m): m is PBRMaterial => m instanceof PBRMaterial && /^(Cabin|Leather|Accent|Lining)$/.test(m.name))
     this.setPaint(paint)
     this.inner = gltf.getChildMeshes().filter(m => /^(interior|steering)/.test(m.name))
     this.wear = new Wear(this.root, gltf.getChildMeshes().filter(m => /^(body|glass|interior)/.test(m.parent!.name) || /^(body|glass|interior)/.test(m.name)), spec.length, spec.width)
@@ -112,9 +116,10 @@ export class HeroCar {
   }
 
   /** The windscreen is clearer from the driver's seat than it looks from outside. */
-  setInside(on: boolean) { if (this.glass) { this.glass.alpha = on ? 0.06 : 0.5; this.glass.backFaceCulling = !on } }
+  setInside(on: boolean) { this.wear.pane.inside = on; if (this.glass) this.glass.backFaceCulling = !on }
 
-  setPaint(hex: string) { const c = Color3.FromHexString(hex).toLinearSpace(); for (const [m, k] of this.paints) m.albedoColor = c.scale(k) }
+  colour = Color3.Gray()
+  setPaint(hex: string) { const c = this.colour = Color3.FromHexString(hex).toLinearSpace(); for (const [m, k] of this.paints) m.albedoColor = c.scale(k) }
 
   /** Seats and dashboard cannot be made out from afar. */
   setInterior(on: boolean) { for (const m of this.inner) m.setEnabled(on) }
@@ -148,7 +153,9 @@ export class HeroCar {
       wheel.position.y = travel; this.calipers[i].position.y = travel
     }
     if (this.steering) Quaternion.RotationAxisToRef(new Vector3(0, 0.36, -0.93).normalize(), p.steer * 6, this.steering.rotationQuaternion!)
-    if (this.lamps[0]) this.lamps[0].emissiveIntensity = p.brake > 0.05 ? 3 : this.lit ? 1.1 : 0.35
+    if (this.lamps[0]) this.lamps[0].emissiveIntensity = p.brake > 0.05 ? 6 : this.lit ? 2 : 0.35
+    const glow = this.lit && this.wear.pane.inside ? 0.05 : 0
+    for (const m of this.trim) m.emissiveColor.set(m.albedoColor.r * glow + glow * 0.012, m.albedoColor.g * glow * 0.8 + glow * 0.007, m.albedoColor.b * glow * 0.6 + glow * 0.004)
     if (this.lamps[1]) this.lamps[1].emissiveIntensity = this.lit ? 7 : 1.4
     if (this.dash && now - this.dashAt > 60) { this.dashAt = now; this.drawDash(p) }
   }

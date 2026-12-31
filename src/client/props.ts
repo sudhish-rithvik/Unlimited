@@ -67,21 +67,64 @@ export class Builder {
     this.idx.push(s, s + 2, s + 1, s, s + 3, s + 2)
   }
 
-  /** Box from a base centre, half sizes and a heading. `taper` shrinks the top; `lean` moves it. */
+  private point(x: number, y: number, z: number, nx: number, ny: number, nz: number, paint: Paint) {
+    this.pos.push(x - this.x, y - this.y, z - this.z); this.nor.push(nx, ny, nz); this.paint.push(...paint)
+    return this.pos.length / 3 - 1
+  }
+
+  /**
+   * Box from a base centre, half sizes and a heading. `taper` shrinks the top.
+   * Its edges are cut off, and both sides of a cut carry the normals of the faces beside it, so light runs round the edge.
+   */
   box(x: number, y: number, z: number, hx: number, h: number, hz: number, yaw: number, paint: Paint, taper = 1) {
-    const s = Math.sin(yaw), c = Math.cos(yaw)
-    const p = (a: number, b: number, up: number, k: number): V3 => [x + (c * a * hx + s * b * hz) * k, y + up, z + (-s * a * hx + c * b * hz) * k]
-    const lo = [p(-1, -1, 0, 1), p(1, -1, 0, 1), p(1, 1, 0, 1), p(-1, 1, 0, 1)], hi = [p(-1, -1, h, taper), p(1, -1, h, taper), p(1, 1, h, taper), p(-1, 1, h, taper)]
-    for (let i = 0; i < 4; i++) { const j = (i + 1) % 4; this.quad(lo[j], lo[i], hi[i], hi[j], paint) }
-    this.quad(hi[3], hi[2], hi[1], hi[0], paint)
-    this.quad(lo[0], lo[1], lo[2], lo[3], paint)
+    const s = Math.sin(yaw), c = Math.cos(yaw), r = Math.min(hx * 0.35, hz * 0.35, h * 0.3, paint[3] === 2 ? 0.07 : 0.03)
+    // Around the box: two points at each corner, each with the normal of its own side.
+    const ring = ([[1, -1, 1, 0], [1, 1, 1, 0], [1, 1, 0, 1], [-1, 1, 0, 1], [-1, 1, -1, 0], [-1, -1, -1, 0], [-1, -1, 0, -1], [1, -1, 0, -1]] as const)
+      .map(([a, b, na, nb]) => ({ u: a * (hx - (na ? 0 : r)), v: b * (hz - (nb ? 0 : r)), lu: a * (hx - r), lv: b * (hz - r), nx: c * na + s * nb, nz: -s * na + c * nb }))
+    const row = (up: number, k: number, face: number) => ring.map(e => {
+      const u = (face ? e.lu : e.u) * k, v = (face ? e.lv : e.v) * k
+      return this.point(x + c * u + s * v, y + up, z - s * u + c * v, face ? 0 : e.nx, face, face ? 0 : e.nz, paint)
+    })
+    const rows = [row(0, 1, -1), row(r, 1, 0), row(h - r, taper, 0), row(h, taper, 1)]
+    for (let j = 0; j < 3; j++) for (let i = 0; i < 8; i++) {
+      const n = (i + 1) % 8, a = rows[j][i], b = rows[j][n], d = rows[j + 1][i], e = rows[j + 1][n]
+      this.idx.push(a, b, d, b, e, d)
+    }
+    for (const [i, q] of [[1, 3], [3, 5], [5, 7]]) { const t = rows[3], u = rows[0]; this.idx.push(t[0], t[i], t[q], u[0], u[q], u[i]) }
+  }
+
+  /** Upright round pillar. */
+  pillar(x: number, y: number, z: number, radius: number, h: number, paint: Paint, sides = 18) {
+    const from = this.pos.length / 3
+    for (let k = 0; k <= sides; k++) { const a = k / sides * Math.PI * 2, u = Math.cos(a), v = Math.sin(a); for (const up of [0, h]) this.point(x + u * radius, y + up, z + v * radius, u, 0, v, paint) }
+    for (let k = 0; k < sides; k++) { const a = from + k * 2; this.idx.push(a, a + 2, a + 1, a + 2, a + 3, a + 1) }
+  }
+
+  /** Flat strips between rows of points. Where two strips meet at an angle the fold is rounded off. */
+  private folded(rows: V3[][], paint: Paint) {
+    const n = rows[0].length, R = paint[3] === 2 ? 0.05 : 0.012, ends: number[][] = []
+    rows.forEach((row, r) => {
+      const a = rows[Math.max(0, r - 1)], b = rows[Math.min(rows.length - 1, r + 1)], line: number[] = []
+      for (let i = 0; i < n - 1; i++) {
+        const p = row[i], q = row[i + 1], wide = Math.hypot(q[0] - p[0], q[1] - p[1], q[2] - p[2]) || 1, cut = Math.min(0.3, R / wide)
+        const ux = b[i][0] - a[i][0], uy = b[i][1] - a[i][1], uz = b[i][2] - a[i][2], vx = q[0] - p[0], vy = q[1] - p[1], vz = q[2] - p[2]
+        const nx = uy * vz - uz * vy, ny = uz * vx - ux * vz, nz = ux * vy - uy * vx, l = Math.hypot(nx, ny, nz) || 1
+        // The open ends of the profile keep their place.
+        for (const t of [i ? cut : 0, i < n - 2 ? 1 - cut : 1]) line.push(this.point(p[0] + vx * t, p[1] + vy * t, p[2] + vz * t, nx / l, ny / l, nz / l, paint))
+      }
+      ends.push(line)
+    })
+    for (let r = 0; r < rows.length - 1; r++) for (let i = 0; i < ends[r].length - 1; i++) {
+      const a = ends[r][i], b = ends[r][i + 1], c = ends[r + 1][i], d = ends[r + 1][i + 1]
+      this.idx.push(a, b, c, b, d, c)
+    }
   }
 
   /** Smooth surface through rows of points, such as a guardrail beam. */
   sweep(rows: V3[][], paint: Paint, smooth = true) {
     if (rows.length < 2) return
     const n = rows[0].length
-    if (!smooth) { for (let r = 0; r < rows.length - 1; r++) for (let i = 0; i < n - 1; i++) this.quad(rows[r][i], rows[r + 1][i], rows[r + 1][i + 1], rows[r][i + 1], paint); return }
+    if (!smooth) return this.folded(rows, paint)
     const start = this.pos.length / 3
     for (let r = 0; r < rows.length; r++) for (let i = 0; i < n; i++) {
       const p = rows[r][i], a = rows[Math.max(0, r - 1)][i], b = rows[Math.min(rows.length - 1, r + 1)][i], c = rows[r][Math.max(0, i - 1)], d = rows[r][Math.min(n - 1, i + 1)]

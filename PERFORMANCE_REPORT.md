@@ -35,6 +35,21 @@ These runs came hours into a working session, and the computer was much slower t
 - At 60 Hz, before the last speed change, 52 of 370 frames were late in evening rain and 31 of 391 at night in rain. **The 60 FPS target was not met in that state of the computer.**
 - Why the computer was slower, and a remaining gap of about 8 % between the versions, are open and belong to the optimisation phase.
 
+## After the visual effects, 31 December 2026
+
+Measured without vertical sync at 1920x1080 and full resolution scale, except that each preset keeps its own settings. Day, WebGPU, 150 frames from kilometre 9 of the A9, on mains power. The version of the evening before and the new one ran in turn, once each.
+
+| Preset | Before, median ms | After, median ms | Before, 95 % ms | After, 95 % ms |
+| --- | --- | --- | --- | --- |
+| Ultra | 15.6 | 16.5 | 25.0 | 19.9 |
+| High | 10.6 | 11.3 | 12.1 | 14.0 |
+| Medium | 9.4 | 9.9 | 11.7 | 13.5 |
+| Low | 8.7 | 8.4 | 11.2 | 13.5 |
+
+- Shadows that soften with distance raised Ultra to 45 ms a frame against 17 ms with the regular filter, so they are not used.
+- Depth of field draws the depth of the scene once more. It is only on while a car is shown, and its cost was not measured alone.
+- On battery in Low Power Mode, High fell far below 60 FPS.
+
 ## Limits of these numbers
 
 - They cover a few kilometres of one route in evening light. Other sections, long sessions, heat throttling, a visible browser window and other computers were not measured.

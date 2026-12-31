@@ -18,5 +18,9 @@ uv run pipeline/map/build.py a9
 | a13 | 34.37 km | 152.6 km | 657 m | 2.6 MB |
 | a1 | 23.62 km | 104.4 km | 638 m | 2.0 MB |
 | fm | 85.97 km | 385.3 km | 627 m | 6.5 MB |
+| a24 | 58.12 km | 255.5 km | 640 m | 4.1 MB |
+| bm | 123.64 km | 552.3 km | 643 m | 8.9 MB |
 
 The scripts in `pipeline/assets` build models and textures with Blender. They read source files from `pipeline/cache/assets`, which must be downloaded by hand from the pages in [ASSET_LICENSES.md](ASSET_LICENSES.md); there is no download script yet. The five own cars need no source files: `blender -b --factory-startup -P pipeline/assets/cars.py` builds them from the shapes in `car_shapes.py`.
+
+Long slip roads: the first request follows links for six steps. Links that still end nowhere are followed further in a second, small request (`links.json`). Without it Hamburg to München missed the interchange at Biebelried and turned round 70 km later, so `build.py` now stops when a road turns back on itself.

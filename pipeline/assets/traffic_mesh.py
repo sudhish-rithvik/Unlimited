@@ -50,7 +50,7 @@ def box(name, y0, y1, x0, x1, z0, z1, bevel=0.0):
     v = [(y, x, z) for y in (y0, y1) for x in (x0, x1) for z in (z0, z1)]
     o = obj(name, v, [(0, 1, 3, 2), (4, 6, 7, 5), (0, 4, 5, 1), (2, 3, 7, 6), (0, 2, 6, 4), (1, 5, 7, 3)]); fix(o)
     if bevel:
-        m = o.modifiers.new("b", "BEVEL"); m.width = bevel; m.segments = 2; bake(o)
+        m = o.modifiers.new("b", "BEVEL"); m.width = bevel; m.segments = 3; m.harden_normals = False; bake(o)
     return o
 
 
@@ -127,7 +127,7 @@ t0, t1, floor, roof = TRUCK["trailer"]
 for lod in (0, 1):
     cab = loft("cab", CAB, 26 if lod == 0 else 8, lod == 0)
     if lod == 0: arches(cab, CAB, CAB["wheels"], CAB["r"])
-    parts = [cab, box("trailer", -1.275, 1.275, t0, t1, floor, roof, .035 if lod == 0 else 0), box("chassis", -.55, .55, 2.0, 15.9, .72, 1.18), box("skirt", -1.2, 1.2, 5.6, 10.4, .42, 1.12), box("bumper", -1.2, 1.2, 16.0, 16.3, .52, .74)]
+    parts = [cab, box("trailer", -1.275, 1.275, t0, t1, floor, roof, .05 if lod == 0 else 0), box("chassis", -.55, .55, 2.0, 15.9, .72, 1.18, .02 if lod == 0 else 0), box("skirt", -1.2, 1.2, 5.6, 10.4, .42, 1.12, .035 if lod == 0 else 0), box("bumper", -1.2, 1.2, 16.0, 16.3, .52, .74, .03 if lod == 0 else 0)]
     if lod == 0:
         for x in (1.38, 4.35, 11.2, 12.5, 13.8): parts.append(box("axle", -.95, .95, x - .06, x + .06, .44, .56))
         for q in (-1, 1): parts.append(box("mirror", *sorted((q * 1.27, q * 1.52)), .36, .48, 1.95, 2.65, .04))
@@ -136,12 +136,12 @@ for lod in (0, 1):
 
 def wheel(name, r, width, seg, dense):
     """Tyre and rim with colour in vertex colours. Axis along x (glTF x)."""
-    prof = [(-.5, .62), (-.5, .92), (-.42, 1), (.42, 1), (.5, .92), (.5, .66), (.40, .63), (.30, .60)]
+    prof = [(-.47, .62), (-.5, .74), (-.5, .90), (-.47, .955), (-.40, .99), (-.28, 1), (.28, 1), (.40, .99), (.47, .955), (.5, .90), (.5, .74), (.47, .66), (.40, .63), (.30, .60)] if dense else [(-.5, .62), (-.5, .92), (-.42, 1), (.42, 1), (.5, .92), (.5, .66), (.40, .63), (.30, .60)]
     v, f, col = [], [], []
     for a in np.linspace(0, 2 * np.pi, seg, endpoint=False): v += [(w * width, r * h * math.cos(a), r * h * math.sin(a)) for w, h in prof]
     n = len(prof)
     for i in range(seg):
-        for j in range(n - 1): f.append((i * n + j, i * n + j + 1, ((i + 1) % seg) * n + j + 1, ((i + 1) % seg) * n + j)); col.append(.018 if j < 5 else .45)
+        for j in range(n - 1): f.append((i * n + j, i * n + j + 1, ((i + 1) % seg) * n + j + 1, ((i + 1) % seg) * n + j)); col.append(.018 if j < n - 3 else .45)
     base = len(v); f.append(tuple(i * n for i in range(seg))); col.append(.02)
     f.append(tuple(i * n + n - 1 for i in range(seg))[::-1]); col.append(.03)
     spokes = 5 if r < .45 else 0
@@ -166,8 +166,8 @@ def wheel(name, r, width, seg, dense):
     made.append(o); print("MESH", name, len(f))
 
 
-wheel("wheel_car_0", .33, .22, 26, True); wheel("wheel_car_1", .33, .22, 10, False)
-wheel("wheel_truck_0", .50, .32, 26, True); wheel("wheel_truck_1", .50, .32, 10, False)
+wheel("wheel_car_0", .33, .22, 36, True); wheel("wheel_car_1", .33, .22, 10, False)
+wheel("wheel_truck_0", .50, .32, 36, True); wheel("wheel_truck_1", .50, .32, 10, False)
 out = ROOT / "public/models/traffic.glb"
 bpy.ops.export_scene.gltf(filepath=str(out), export_format="GLB", export_yup=True, export_apply=True, export_materials="NONE", export_vertex_color="ACTIVE", export_all_vertex_colors=True)
 print("SIZE", out.stat().st_size)

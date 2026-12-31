@@ -97,6 +97,10 @@ def main(key):
     p, rs = resample(p, rs, STEP)
     p = smooth(p, 3); p, rs = resample(p, rs, STEP)
     k = curvature(p)
+    # A missing link makes the search turn round at a later exit and drive back.
+    h = np.arctan2(*np.diff(p, axis=0).T); turn = np.abs((np.diff(h) + np.pi) % (2 * np.pi) - np.pi)
+    if turn.max() > 0.2:
+        raise SystemExit(f"The road turns back on itself at {turn.argmax() * STEP:.0f} m; the path misses a link")
     origin = p[0].copy()
     n = len(p)
     print(f"game length {(n - 1) * STEP / 1000:.2f} km, tightest radius {1 / before:.0f} m -> {1 / np.abs(k).max():.0f} m")

@@ -1,3 +1,4 @@
+import { sheen } from './wear.ts'
 import { clamp, lerp, wrapAngle } from '../shared/math.ts'
 import { Driver } from '../shared/driver.ts'
 import { Track } from '../shared/ghost.ts'
@@ -171,7 +172,8 @@ export class Game {
   private moveGhost(dt: number) {
     const g = this.ghost, m = g && this.run === 'trial' && !this.online && this.phase !== 'menu' ? g.track.at(this.clock) : undefined
     if (!g) return
-    g.hero.setVisible(!!m && this.clock < g.time + 0.5)
+    // Inside the own car it would only spoil the view.
+    g.hero.setVisible(!!m && this.clock < g.time + 0.5 && Math.hypot(m.x - this.v.x, m.z - this.v.z) > 5)
     if (!m) return
     g.turned = (g.turned + m.speed / g.spec.radius * dt) % (Math.PI * 200)
     const sin = Math.sin(m.yaw), cos = Math.cos(m.yaw), wheels = [0, 1, 2, 3].map(i => {
@@ -253,7 +255,7 @@ export class Game {
       if (this.run === 'life' && !this.online && delta > LIFE.contact && !this.v.eliminated && this.phase === 'driving') { this.v.eliminated = true; this.overAt = this.time + 2.2; this.hud.notice('Contact. That was your life.') }
       this.audio.impact(delta / 9); this.input.rumble(delta / 8); this.rig.kick(delta / 5)
       const y = this.v.y + 0.1
-      this.effects.spark(impact.x, y, impact.z, this.v.vx, this.v.vz, delta * 7)
+      this.effects.spark(impact.x, y, impact.z, this.v.vx, this.v.vz, delta * 7, this.parts.hero.colour)
       this.dent(impact, delta)
     } else if (impact.kind === 'rail') this.effects.spark(impact.x, this.v.y + 0.15, impact.z, this.v.vx, this.v.vz, speedOf(this.v) * 0.15)
     if (!this.online && applyDamage(this.v.damage, impact, this.spec.mass) && !this.v.eliminated) {
@@ -306,7 +308,7 @@ export class Game {
       const p = own ? this.now : this.rivals.pose(index), hero = own ? this.parts.hero : this.rivals.hero(index)
       if (!p || !hero) continue
       const sin = Math.sin(p.yaw), cos = Math.cos(p.yaw)
-      this.effects.spark(p.x + cos * x + sin * z, p.y + 0.1, p.z - sin * x + cos * z, sin * p.speed, cos * p.speed, delta * 7)
+      this.effects.spark(p.x + cos * x + sin * z, p.y + 0.1, p.z - sin * x + cos * z, sin * p.speed, cos * p.speed, delta * 7, this.parts.hero.colour)
       if (delta > 1) hero.wear.hit(x, z, delta)
       if (own) { this.hits++; this.audio.impact(delta / 9); this.input.rumble(delta / 8); this.rig.kick(delta / 5) }
     }
@@ -478,7 +480,10 @@ export class Game {
     const eye = this.phase === 'menu' && !this.debugView ? this.rig.orbit(p, spec.cg, stage.origin, this.time) : this.rig.update(p, spec, stage.origin, dt, this.time)
     parts.view.update(this.traffic, eye, [{ x: p.x, y: p.y - spec.cg, z: p.z, yaw: p.yaw, length: spec.length, width: spec.width }], live ? (t - 1) * TICK : 0, this.time, live ? dt : 0)
     this.eye = { x: eye.x, z: eye.z }
+    const shown = this.phase === 'menu' && !this.debugView || this.phase === 'over' && !inside || this.rig.view === 'cinematic'
+    stage.focus(shown ? Math.hypot(eye.x - p.x, eye.y - p.y, eye.z - p.z) - (this.rig.view === 'cinematic' ? 0 : spec.width / 2) : 0, this.rig.view === 'cinematic' ? 0.4 : 1.8)
     // The road takes a few seconds to get wet or dry; the grip follows the forecast at once.
+    sheen.light = stage.haze; sheen.rain += clamp((this.conditions.weather === 'rain' ? 1 : 0) - sheen.rain, -dt * 0.2, dt * 0.5)
     weather.wet += clamp(WEATHER[this.conditions.weather].wet - weather.wet, -dt * 0.12, dt * 0.25)
     const lit = stage.dark
     parts.hero.lit = lit; this.rivals.light(lit)

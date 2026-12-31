@@ -537,7 +537,7 @@ def cabin(c, skin, out, wheel):
     p = Vector((px + .235, dy, e - .010)); n = Vector((.93, 0, .36)); u = Vector((0, 1, 0)); w = n.cross(u); at2 = lambda a, b, d=0: p + u * a + w * b + n * d; R = .178
     tube(wheel, "Leather", [at2(math.cos(a) * R, max(-.150, math.sin(a) * R)) for a in np.linspace(0, 2 * math.pi, 40, endpoint=False)], .0155, 10, True)
     for a in (0, math.pi, -math.pi / 2): tube(wheel, "Alloy", [at2(math.cos(a) * .04, math.sin(a) * .04, -.02), at2(math.cos(a) * .15, math.sin(a) * .14, -.004)], .011, 6)
-    tube(wheel, "Cabin", [at2(0, 0, -.055), at2(0, 0, -.004), at2(0, 0, .002)], .058, 20); tube(wheel, "Trim", [at2(0, 0, -.20), at2(0, 0, -.05)], .024, 10); tube(wheel, "Accent", [at2(0, R - .0157, .0005), at2(0, R + .0157, .0005)], .0162, 8)
+    tube(wheel, "Cabin", [at2(0, 0, -.055), at2(0, 0, -.004), at2(0, 0, .002)], .058, 20); tube(wheel, "Trim", [at2(0, 0, -.20), at2(0, 0, -.05)], .024, 10); tube(wheel, "Accent", [at2(math.cos(a) * R, math.sin(a) * R) for a in np.linspace(math.pi / 2 - .05, math.pi / 2 + .05, 5)], .0160, 10)
     return p
 
 

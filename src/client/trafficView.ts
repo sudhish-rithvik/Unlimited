@@ -180,7 +180,7 @@ export class TrafficView {
       write(body.matrix, i, c, -s, s, c, x - ax, y, z - az, right + sway, ahead)
       body.tint!.set(this.tint((car.kind === 'truck' ? CURTAIN : PAINT)[car.paint]), i * 4)
       const blink = time * 1.5 % 1 < 0.5 ? 1 : 0, hazard = car.loose ? 1 : 0
-      body.lamps!.set([night ? 9 : 2.2, car.brake ? 7 : night ? 1.6 : 0.12, (car.signal < 0 || hazard ? 6 : 0) * blink, (car.signal > 0 || hazard ? 6 : 0) * blink], i * 4)
+      body.lamps!.set([night ? 9 : 2.2, car.brake ? 8 : night ? 2.4 : 0.12, (car.signal < 0 || hazard ? 6 : 0) * blink, (car.signal > 0 || hazard ? 6 : 0) * blink], i * 4)
       body.hurt!.set(car.harm ?? WHOLE, i * 4)
       if (dark && far < 420 && !car.loose && pool.count < MAX) { const l = spec.length / 2 + 13; write(pool.matrix, pool.count++, c * 5.5, -s * 5.5, s * 13, c * 13, x + s * l - ax, y + ahead * l + 0.03, z + c * l - az, right * 5.5, ahead * 13) }
       if (far < 260) {

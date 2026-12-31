@@ -207,10 +207,7 @@ export class Roadside {
       const t = d / Math.sin(skew), g = road.frame(o.s), y0 = g.y - 1.2
       for (const w of o.width > 8 ? [-hw + 1.6, 0, hw - 1.6] : [-hw + 1.7, hw - 1.7]) {
         const q = p(t, w, 0), h = rise(t) - 1.25 - y0
-        for (let k = 0; k < 10; k++) {
-          const a0 = k / 10 * Math.PI * 2, a1 = (k + 1) / 10 * Math.PI * 2, r = 0.36
-          b.quad([q[0] + Math.cos(a1) * r, y0, q[2] + Math.sin(a1) * r], [q[0] + Math.cos(a0) * r, y0, q[2] + Math.sin(a0) * r], [q[0] + Math.cos(a0) * r, y0 + h, q[2] + Math.sin(a0) * r], [q[0] + Math.cos(a1) * r, y0 + h, q[2] + Math.sin(a1) * r], CONCRETE)
-        }
+        b.pillar(q[0], y0, q[2], 0.36, h, CONCRETE)
       }
     }
     pier(0); if (f.lanes > 2.5) { pier(edge + 2.4); pier(-edge - 2.4) }

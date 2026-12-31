@@ -75,6 +75,38 @@ test('with one life the first hard contact ends the run', async ({ page }) => {
   expect(problems).toEqual([])
 })
 
+test('a time trial keeps the drive and shows it as a ghost on an empty road', async ({ page }) => {
+  await page.goto('/?q=low'); await expect(page.locator('#loading')).toBeHidden({ timeout: 20_000 })
+  await page.getByRole('button', { name: /Time trial/ }).click()
+  const g = <T>(code: string) => page.evaluate(`(g => ${code})(window.__game)`) as Promise<T>
+  await expect.poll(() => g('g.phase'), { timeout: 10_000 }).toBe('driving')
+  expect(await g('g.traffic.cars.length')).toBe(0)
+  // A short distance stands in for the whole sprint.
+  await g('{ g.autopilot = true; g.to = g.from + 90 }')
+  await expect(page.getByRole('heading', { name: 'Finished' })).toBeVisible({ timeout: 20_000 })
+  await page.getByRole('button', { name: 'Drive again' }).click()
+  await expect.poll(() => g('g.phase'), { timeout: 10_000 }).toBe('driving')
+  // Standing still, the ghost drives away and the gap grows.
+  await expect.poll(() => g('!!g.ghost && g.ghost.hero.root.isEnabled()'), { timeout: 5_000 }).toBe(true)
+  await page.screenshot({ path: 'test-results/ghost.png' })
+})
+
+test('a night race is dark whatever the settings say, and endurance ends after fifteen minutes', async ({ page }) => {
+  await page.goto('/?q=low&sky=day'); await expect(page.locator('#loading')).toBeHidden({ timeout: 20_000 })
+  const g = <T>(code: string) => page.evaluate(`(g => ${code})(window.__game)`) as Promise<T>
+  await page.getByRole('button', { name: /Night race/ }).click()
+  await expect.poll(() => g('g.stage.sky'), { timeout: 10_000 }).toBe('night')
+  await expect.poll(() => g('g.phase'), { timeout: 10_000 }).toBe('driving')
+  await page.keyboard.press('KeyP'); await page.getByRole('button', { name: 'Main menu' }).click()
+  await expect.poll(() => g('g.stage.sky'), { timeout: 10_000 }).toBe('day')
+  await page.getByRole('button', { name: /Endurance/ }).click()
+  await expect.poll(() => g('g.phase'), { timeout: 10_000 }).toBe('driving')
+  await g('{ g.autopilot = true; g.clock = 898 }')
+  await expect(page.getByRole('heading', { name: 'Time is up' })).toBeVisible({ timeout: 10_000 })
+  await page.getByRole('button', { name: 'Main menu' }).click(); await page.getByRole('button', { name: 'Best results' }).click(); await page.getByRole('button', { name: 'Endurance', exact: true }).click()
+  await expect(page.locator('#times-own')).toContainText('km in 15:00')
+})
+
 test('a fast crash into a lorry ends the run', async ({ page }) => {
   const problems = await open(page, '&run=free')
   await page.evaluate(() => {

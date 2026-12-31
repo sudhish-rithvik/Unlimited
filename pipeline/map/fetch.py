@@ -40,6 +40,15 @@ def find_path(route, cache):
     elements = json.loads((cache / "network.json").read_text())["elements"]
     nodes = {e["id"]: e for e in elements if e["type"] == "node"}
     ways = {e["id"]: e for e in elements if e["type"] == "way"}
+    # Wide interchanges have longer chains, so links that end nowhere are followed further in a second, small request.
+    link = [w["nodes"] for w in ways.values() if w["tags"]["highway"] == "motorway_link"]
+    starts, ends = {w["nodes"][0] for w in ways.values()}, {w["nodes"][-1] for w in ways.values()}
+    inner = {n for w in ways.values() for n in w["nodes"][1:-1]}
+    loose = sorted({w[-1] for w in link if w[-1] not in starts | inner} | {w[0] for w in link if w[0] not in ends | inner})
+    if loose and len(route["refs"]) > 1:
+        more = "(.k;way(bn.n)[highway=motorway_link];)->.k;node(w.k)->.n;" * 6
+        overpass(f"[out:json][timeout:180];node(id:{','.join(map(str, loose))})->.n;way(bn.n)[highway=motorway_link]->.k;node(w.k)->.n;{more}(.k;node(w.k););out body;", cache / "links.json")
+        for e in json.loads((cache / "links.json").read_text())["elements"]: (nodes if e["type"] == "node" else ways).setdefault(e["id"], e)
     kx = math.cos(math.radians(route["lat_ts"]))
     gap = lambda a, b: 111195 * math.hypot(a[0] - b[0], (a[1] - b[1]) * kx)
     at = {i: (n["lat"], n["lon"]) for i, n in nodes.items()}

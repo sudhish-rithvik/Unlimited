@@ -6,6 +6,22 @@ import { PBRMaterial } from '@babylonjs/core/Materials/PBR/pbrMaterial'
 import { clamp, smoothstep } from '../shared/math.ts'
 import { NOISE, Surface, type SurfaceCode } from './shader.ts'
 
+/** Water drops scattered over cells of size 1: place inside the drop (xy), its rim (z) and how much of it is there (w). */
+const DROPS = `
+vec4 drops(vec2 p, float share, float time) {
+  vec2 cell = floor(p);
+  float pick = hash21(cell + vec2(17.0, 5.0));
+  vec2 mid = vec2(0.5) + (vec2(hash21(cell), hash21(cell + vec2(9.0, 31.0))) - 0.5) * 0.5;
+  float age = fract(time * 0.12 + hash21(cell + vec2(23.0, 47.0)));
+  float size = (0.12 + 0.2 * hash21(cell + vec2(3.0, 71.0))) * smoothstep(0.0, 0.25, age) * (1.0 - 0.6 * smoothstep(0.8, 1.0, age)) + 0.001;
+  vec2 off = (fract(p) - mid) / size;
+  off = off * vec2(1.0, 0.85) + (vnoise(p * 3.0) - 0.5) * 0.35;
+  float far = length(off);
+  float there = (1.0 - smoothstep(0.85, 1.0, far)) * step(pick, share);
+  return vec4(off, far, there);
+}
+`
+
 /** Crumpled panels: faceted light, chipped paint and scratches where `a_harm` says the panel was hit. */
 const PANEL: SurfaceCode = {
   keep: true,
@@ -15,6 +31,14 @@ const PANEL: SurfaceCode = {
 vec3 we_n = normalize(cross(dFdx(WORLD), dFdy(WORLD)));
 float we_s = sign(dot(we_n, normalW));
 float we_h = clamp(v_harm, 0.0, 1.0);
+// Tiny metal flakes under the lacquer glitter when seen from close by.
+float we_far = distance(WORLD, EYE);
+float we_near = 1.0 - smoothstep(3.0, 7.0, we_far);
+if (we_near > 0.0) {
+  vec3 we_f = floor(v_place * 700.0);
+  vec3 we_q = vec3(hash21(we_f.xy + we_f.z * 1.7), hash21(we_f.yz + we_f.x * 2.3), hash21(we_f.zx + we_f.y * 3.1)) - 0.5;
+  normalW = normalize(normalW + we_q * 0.09 * we_near);
+}
 normalW = normalize(mix(normalW, we_n * we_s, smoothstep(0.12, 0.7, we_h) * 0.75));
 float we_t = v_place.y + vnoise(v_place.xz * 1.7) * 0.22;
 float we_y = vnoise(vec2((v_place.z + v_place.x) * 3.5, we_t * 260.0)) * (0.55 + 0.45 * vnoise(vec2((v_place.z + v_place.x) * 5.0, v_place.y * 6.0)));
@@ -30,12 +54,32 @@ const LAMP: SurfaceCode = {
   attributes: { a_harm: 'float' }, varyings: { v_harm: 'float' }, world: 'v_harm = a_harm;\n',
   final: 'finalColor = vec4(finalColor.rgb * (1.0 - smoothstep(0.25, 0.5, v_harm) * 0.93), finalColor.a);\n',
 }
-/** Rays and rings spreading from the point of the hit. */
+/**
+ * Window glass. What shows through is dimmed by the way light takes inside the tinted pane, so windows seen at a flat angle
+ * are darker and greener, while the mirror image on top comes from the material. In rain, drops cling to the pane and turn
+ * the scene behind them upside down. After a hit, rays and rings spread from its point.
+ */
 const GLASS: SurfaceCode = {
   keep: true,
-  attributes: { a_harm: 'float' }, uniforms: { u_crack: 'vec4' }, varyings: { v_harm: 'float', v_place: 'vec3' }, world: 'v_harm = a_harm; v_place = positionUpdated;\n',
-  functions: NOISE,
+  attributes: { a_harm: 'float' }, uniforms: { u_crack: 'vec4', u_pane: 'vec4', u_drop: 'vec4' }, varyings: { v_harm: 'float', v_place: 'vec3', v_turn: 'vec3' }, world: 'v_harm = a_harm; v_place = positionUpdated; v_turn = normalUpdated;\n',
+  globals: { g_drop: 'vec4' },
+  functions: NOISE + DROPS,
   surface: `
+vec3 pa_v = normalize(EYE - WORLD);
+float pa_c = abs(dot(pa_v, normalW));
+float pa_way = 1.0 / sqrt(1.0 - (1.0 - pa_c * pa_c) / 2.31);
+vec3 pa_t = pow(vec3(0.86, 0.95, 0.9), vec3(pa_way * u_pane.x));
+alpha = 1.0 - dot(pa_t, vec3(0.3333)) * u_pane.y;
+surfaceAlbedo = vec3(0.004, 0.009, 0.007);
+g_drop = vec4(0.0);
+if (u_drop.x > 0.01) {
+  float pa_side = step(0.75, abs(v_turn.x));
+  vec2 pa_p = mix(vec2(v_place.x, v_place.z), vec2(v_place.z, v_place.y), pa_side);
+  g_drop = drops(pa_p * 34.0, u_drop.x * 0.6, u_drop.y);
+  vec4 pa_big = drops(pa_p * 15.0 + vec2(3.7, 1.3), u_drop.x * 0.34, u_drop.y);
+  g_drop = mix(g_drop, pa_big, step(g_drop.w, pa_big.w));
+}
+alpha = max(alpha, g_drop.w * u_drop.z);
 vec2 cr_p = v_place.xz - u_crack.xy;
 float cr_r = length(cr_p);
 float cr_a = ATAN2(cr_p.y, cr_p.x) * 3.5 + vnoise(cr_p * 5.0) * 0.8;
@@ -52,7 +96,14 @@ g_worn = cr_c;
 g_rough = 0.6;
 g_metal = 0.0;
 `,
+  final: `
+vec3 pa_up = u_pane.z * mix(vec3(0.05, 0.055, 0.05), vec3(1.0), smoothstep(-0.5, 0.7, -g_drop.y));
+finalColor = vec4(mix(finalColor.rgb, pa_up, g_drop.w * 0.8 * min(1.0, 0.2 + u_pane.z * 2.0)), finalColor.a);
+`,
 }
+
+/** Shared by all windows: brightness of the sky seen through drops, and how many drops there are (0 to 1). */
+export const sheen = { light: 1, rain: 0 }
 
 type Part = { mesh: Mesh; to: Matrix; back: Matrix; rest: Float32Array; at: Float32Array; harm: Float32Array; plate: boolean }
 /** Space taken by a number plate, in the car's frame. */
@@ -65,6 +116,8 @@ export class Wear {
   private readonly half: { x: number; z: number }
   private readonly plates: Plate[] = []
   private readonly crack = { x: 0, z: 0, size: 0 }
+  /** Tint and clearness of the windows; from the seats they are almost clear. */
+  readonly pane = { tint: 2.2, clear: 0.72, inside: false }
   private touched = false
   private static readonly dressed = new WeakSet<PBRMaterial>()
 
@@ -90,7 +143,10 @@ export class Wear {
       }
       if (!(material instanceof PBRMaterial) || Wear.dressed.has(material)) continue
       Wear.dressed.add(material)
-      if (material.name === 'Glass') new Surface(material, 'cracked', GLASS, {}, ub => ub.updateFloat4('u_crack', this.crack.x, this.crack.z, this.crack.size, 0))
+      if (material.name === 'Glass') new Surface(material, 'cracked', GLASS, {}, ub => {
+        const g = this.pane
+        ub.updateFloat4('u_crack', this.crack.x, this.crack.z, this.crack.size, 0); ub.updateFloat4('u_pane', g.inside ? 0.5 : g.tint, g.inside ? 0.985 : g.clear, sheen.light, 0); ub.updateFloat4('u_drop', sheen.rain, performance.now() / 1000 % 1000, (g.inside ? 0.55 : 0.9) * (0.25 + 0.75 * Math.min(1, sheen.light * 2)), 0)
+      })
       else if (/light$/.test(material.name)) new Surface(material, 'lamp', LAMP)
       else if (/^Paint/.test(material.name)) new Surface(material, 'panel', PANEL)
     }

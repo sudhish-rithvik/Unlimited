@@ -217,6 +217,19 @@ test('last car standing ends with the first hard contact of the other car', asyn
   expect(problems).toEqual([])
 })
 
+test('a convoy counts the way driven together', async ({ browser }) => {
+  const problems: string[] = [], [a, b] = await pair(browser, problems, undefined, 'convoy')
+  await game(a, g => { g.autopilot = true })
+  await expect.poll(() => game(a, g => g.v.s - g.online!.others.get(1)!.s), { timeout: 15_000 }).toBeGreaterThan(40)
+  await game(b, g => { g.autopilot = true })
+  await expect(a.locator('#chain')).toHaveText('together'); await expect(b.locator('#points')).toHaveText(/0,[1-9] km|0\.[1-9] km/, { timeout: 20_000 })
+  // One car stays behind, and the convoy is torn apart.
+  await game(b, g => { g.autopilot = false })
+  await expect(a.locator('#chain')).toHaveText('apart', { timeout: 25_000 })
+  await a.screenshot({ path: 'test-results/convoy.png' })
+  expect(problems).toEqual([])
+})
+
 test('a weaving race is counted by the server and ordered by points', async ({ browser }) => {
   const problems: string[] = [], [a, b] = await pair(browser, problems, undefined, 'weave')
   await game(a, g => { g.autopilot = true })

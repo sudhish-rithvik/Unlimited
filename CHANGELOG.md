@@ -1,5 +1,16 @@
 # Changelog
 
+## Light, glass and rounder shapes, new runs and two routes, 31 December 2026
+
+- Colour grading and bloom are set for each kind of light, and evenings are warmer.
+- Depth of field in the menu, garage, result screen and roadside camera. The road stays sharp while you drive.
+- Windows are tinted glass that darkens at flat angles. In rain, drops cling to them.
+- Paint has lacquer and fine metal flakes. Brake lights and tail lights are brighter, and the cabin is faintly lit at night.
+- Hits throw pieces of glass and paint, and wheels beside the road throw earth.
+- Posts, barriers, bridges, lorry parts and tyres have rounded edges.
+- New runs: time trial against your own ghost, night race, endurance over 15 minutes, and a private convoy.
+- New routes: Berlin to Hamburg, 58 km, and Berlin to München, 124 km.
+
 ## Six cars and Frankfurt to München, 30 December 2026
 
 - Choose between six cars in the garage: supercar, luxury coupé, track car, all-wheel-drive coupé, sedan and estate. Each has its own body, cabin, weight, engine, gears, grip and brakes.

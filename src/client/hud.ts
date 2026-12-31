@@ -44,7 +44,7 @@ export class Hud {
   tally(run: string, score: { points: number; chain: number } | undefined, left: number | undefined, gap?: number) {
     this.goal = left === undefined ? '' : clock(Math.max(0, left))
     $('score').classList.toggle('ahead', gap !== undefined && gap < 0)
-    if (gap !== undefined) { $('score').hidden = false; this.text('points', `${gap < 0 ? '−' : '+'}${Math.abs(gap).toFixed(1)} s`); this.text('chain', ''); return }
+    if (gap !== undefined) { gap = Math.round(gap * 10) / 10 || 0; $('score').hidden = false; this.text('points', `${gap < 0 ? '−' : gap ? '+' : '±'}${Math.abs(gap).toFixed(1)} s`); this.text('chain', ''); return }
     if (run === 'convoy' && score) { $('score').hidden = false; this.text('points', `${(score.points / 1000).toFixed(1)} km`); this.text('chain', score.chain > 1 ? 'together' : 'apart'); return }
     if (!score) { if (!$('score').hidden) $('score').hidden = true; this.last = 0; return }
     $('score').hidden = false
