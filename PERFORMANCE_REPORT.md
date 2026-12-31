@@ -68,3 +68,14 @@ Counted on High at km 17 of München to Nürnberg, with traffic, averaged over t
 | With larger groups of houses and shadow lists for each distance zone | 305 | 185 |
 
 The second pass came from the `KHR_materials_transmission` extension in `concept.glb`, whose wheels all cars share. The engine rendered the whole scene once more so that glass could bend it. `heroCar.ts` now switches it off, and a browser test checks that it stays off.
+
+Frame time on High, 1920 × 1080, uncapped, by day at km 9, old and new version measured in turns on the same evening:
+
+| | First run | Second run |
+| --- | --- | --- |
+| Before effects, buildings, tunnels and exit roads (`2c595de`), median | 15.3 ms | 16.9 ms |
+| With all of them (`061a623`), median | 9.6 ms | 10.8 ms |
+| Before, slowest 5 % from | 19.5 ms | 20.5 ms |
+| Now, slowest 5 % from | 16.3 ms | 17.0 ms |
+
+One run each of the new version just before: Low 6.3 ms, Medium 8.5 ms, High 12.5 ms, Ultra 15.6 ms. Other programs were running, so compare only numbers taken in turns.
